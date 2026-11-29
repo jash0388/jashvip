@@ -645,6 +645,32 @@
     return true;
   }
 
+  /** Sends a bet status update to the live dashboard using GM_xmlhttpRequest (CSP-safe) or fetch fallback. */
+  function pushToLiveDashboard(payload) {
+    const bodyStr = JSON.stringify(payload);
+    const liveUrl = 'https://jashvip.vercel.app/api/live';
+    if (typeof GM_xmlhttpRequest === 'function') {
+      try {
+        GM_xmlhttpRequest({
+          method: 'POST',
+          url: liveUrl,
+          headers: { 'Content-Type': 'application/json' },
+          data: bodyStr,
+          timeout: 5000
+        });
+        return;
+      } catch (e) { }
+    }
+    try {
+      fetch(liveUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyStr,
+        keepalive: true
+      }).catch(function () { });
+    } catch (e) { }
+  }
+
   function resolveBet(bet, period, won, outcomeSize, actualNum, isOrphanLoss = false) {
     if (!bet.isPending) return;
     RESOLVED_PERIODS.add(period);
@@ -690,23 +716,17 @@
     }
 
     // ── Push to live dashboard (fire & forget) ───────────────────────────────
-    try {
-      fetch('https://jashvip.vercel.app/api/live', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          period:       period,
-          mode:         GAME_MODE || '30s',
-          prediction:   bet.prediction || '?',
-          stake:        bet.stake || BASE_MAIN_BET,
-          status:       won ? 'WIN' : 'LOSS',
-          actualNumber: actualNum,
-          actualSize:   outcomeSize || null,
-          isExact:      !!(won && actualNum != null && actualNum === bet.targetNum),
-          confidence:   bet.confidence || null
-        })
-      }).catch(function(){});
-    } catch (e) {}
+    pushToLiveDashboard({
+      period:       period,
+      mode:         GAME_MODE || '30S',
+      prediction:   bet.prediction || '?',
+      stake:        bet.stake || BASE_MAIN_BET,
+      status:       won ? 'WIN' : 'LOSS',
+      actualNumber: actualNum,
+      actualSize:   outcomeSize || null,
+      isExact:      !!(won && actualNum != null && actualNum === bet.targetNum),
+      confidence:   bet.confidence || null
+    });
     // ─────────────────────────────────────────────────────────────────────────
 
     if (!(running && checkTakeProfitStop())) {
@@ -1286,6 +1306,17 @@
           RECORDED_BETS.unshift(newEntry);
         }
         persistAll();
+        pushToLiveDashboard({
+          period:       targetPeriodStr,
+          mode:         GAME_MODE || '30S',
+          prediction:   predObj.prediction || '?',
+          stake:        stake,
+          status:       'PENDING',
+          actualNumber: null,
+          actualSize:   null,
+          isExact:      false,
+          confidence:   predObj.confidence || null
+        });
       } else {
         const rKey = activePeriod ? ('P_' + activePeriod) : ('B_' + currentBucket);
         const prevFail = FAILED_RETRY_MAP.get(rKey) || { count: 0 };

@@ -23,7 +23,7 @@ module.exports = async (req, res) => {
     let b = req.body || {};
     if (typeof b === 'string') { try { b = JSON.parse(b); } catch {} }
     if (b && (b.period || b.status)) {
-      LIVE_BETS.unshift({
+      const entry = {
         period:       String(b.period       || '').slice(-6),
         mode:         b.mode                || '?',
         prediction:   b.prediction          || '?',
@@ -34,8 +34,16 @@ module.exports = async (req, res) => {
         isExact:      !!b.isExact,
         confidence:   b.confidence          || null,
         ts:           Date.now()
-      });
-      if (LIVE_BETS.length > LIVE_MAX) LIVE_BETS.length = LIVE_MAX;
+      };
+      const existingIdx = entry.period
+        ? LIVE_BETS.findIndex(x => x.period === entry.period && x.mode === entry.mode)
+        : -1;
+      if (existingIdx !== -1) {
+        LIVE_BETS[existingIdx] = entry;
+      } else {
+        LIVE_BETS.unshift(entry);
+        if (LIVE_BETS.length > LIVE_MAX) LIVE_BETS.length = LIVE_MAX;
+      }
     }
     return res.status(200).json({ status: 'OK', total: LIVE_BETS.length });
   }
