@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         JASH VIP ULTIMATE 1 — WinGo BIG & SMALL Prediction HUD & AutoBet (1M & 30S)
 // @namespace    https://github.com/jash0388/jashvip
-// @version      62.0
-// @description  👑 JASH VIP V62.0 · ALINE VIP PANEL Prediction (LOGIC[lastDigit]), Continuous Play Until Loss + Normal 1-15 RNG Wait on Loss, Take Profit & Guaranteed Martingale.
+// @version      63.0
+// @description  👑 JASH VIP V63.0 · ANSH X VIP Prediction, Continuous Play Until Loss + Normal 1-15 RNG Wait on Loss + /live Dashboard Sync, Take Profit & Guaranteed Martingale.
 // @match        *://*.raxiwin.club/*
 // @match        *://*.raxiwin.*/*
 // @match        *://*.dmplay0.com/*
@@ -75,7 +75,7 @@
   }
 
   console.log(
-    "%c👑 JASH VIP ULTIMATE V62.0 · ALINE VIP PANEL + PLAY UNTIL LOSS + NORMAL 1-15 RNG WAIT ACTIVE",
+    "%c👑 JASH VIP ULTIMATE V63.0 · ANSH X VIP + PLAY UNTIL LOSS + NORMAL 1-15 RNG WAIT + /LIVE ACTIVE",
     "background:linear-gradient(135deg,#00f5a0,#00d9ff,#8b5cf6);color:#000;font-size:15px;font-weight:900;padding:8px 16px;border-radius:8px;box-shadow:0 0 25px rgba(0,245,160,0.6);"
   );
 
@@ -439,101 +439,167 @@
   setInterval(scrapeDomLottery, 1500);
   fetchDrawHistory();
 
-  // ── 6. ALINE VIP PANEL PREDICTION ENGINE (EXACT LOGIC[lastDigit] FROM ALINE_VIP_PANEL_Fixed.html) ──
-  const ALINE_LOGIC = {
-    0: { n: 5, s: 'BIG' },
-    1: { n: 2, s: 'SMALL' },
-    2: { n: 4, s: 'SMALL' },
-    3: { n: 7, s: 'BIG' },
-    4: { n: 8, s: 'BIG' },
-    5: { n: 9, s: 'BIG' },
-    6: { n: 0, s: 'SMALL' },
-    7: { n: 3, s: 'SMALL' },
-    8: { n: 6, s: 'BIG' },
-    9: { n: 1, s: 'SMALL' }
-  };
-
-  function incrementPeriodDigits(issue) {
-    const digits = String(issue || '').replace(/[^0-9]/g, '');
-    if (!digits) return '';
-    const chars = digits.split('');
-    let carry = 1;
-    for (let i = chars.length - 1; i >= 0 && carry; i--) {
-      const d = Number(chars[i]) + carry;
-      if (d >= 10) {
-        chars[i] = '0';
-        carry = 1;
-      } else {
-        chars[i] = String(d);
-        carry = 0;
-      }
+  // ── 6. ANSH X VIP PREDICTION ENGINE (STREAK / ZIGZAG / PAIR / MAJ-6 + L2 FLIP) ──
+  /**
+   * Mirrors 5_6073452384997090339.html (ANSH X VIP) pickHotDigit:
+   * Scores matching side digits over the last 10 draws (+2 weight in top 4, +1 older), tie-broken deterministically by seed.
+   */
+  function pickHotDigit(history, isBig, seed) {
+    const pool = isBig ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
+    const score = new Map(pool.map(d => [d, 0]));
+    history.forEach((n, idx) => {
+      if (score.has(n)) score.set(n, score.get(n) + (idx < 4 ? 2 : 1));
+    });
+    let best = pool[(seed + (history[0] || 0)) % 5];
+    let bestScore = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const d = pool[(seed + i) % 5];
+      const s = score.get(d);
+      if (s > bestScore) { bestScore = s; best = d; }
     }
-    if (carry) chars.unshift('1');
-    return chars.join('');
+    return best;
   }
 
   /**
-   * Mirrors ALINE_VIP_PANEL_Fixed.html computeAlinePrediction(latestIssue, mode):
-   * Increments latestIssue by 1 to obtain the upcoming period and maps its last digit via ALINE_LOGIC.
+   * Mirrors 5_6073452384997090339.html computeHonestPrediction(issue, list, lossStreak):
+   * - runLen >= 3: follow streak 3..5, cut at 6+
+   * - alternating last 3 (zigzag): flip latest side
+   * - else: follow runLen === 2 pair, otherwise last-6 BIG majority (>=3), flipped if lossStreak >= 2
    */
-  function computeAlinePrediction(latestIssue, mode) {
-    const nextDigits = incrementPeriodDigits(latestIssue);
-    return computeAlinePredictionForTarget(nextDigits, mode);
+  function computeAnshPrediction(issue, list, lossStreak) {
+    const seed = parseInt(String(issue || '').slice(-3), 10) || 0;
+    const nums = (list || []).slice(0, 10).map(x => parseInt(x.number, 10)).filter(n => !isNaN(n));
+    const flip = s => (s === 'BIG' ? 'SMALL' : 'BIG');
+
+    if (!nums.length) {
+      const signal = (seed % 2 === 0) ? 'BIG' : 'SMALL';
+      return { signal, num: pickHotDigit([], signal === 'BIG', seed), mode: 'SEED', confidence: 60 };
+    }
+
+    const sides = nums.map(n => n >= 5 ? 'BIG' : 'SMALL');
+    let runLen = 1;
+    for (let i = 1; i < sides.length && sides[i] === sides[0]; i++) runLen++;
+
+    let signal;
+    let mode;
+    let confidence;
+    if (runLen >= 3) {
+      signal = runLen >= 6 ? flip(sides[0]) : sides[0];
+      mode = runLen >= 6 ? `STREAK-${runLen} CUT` : `STREAK-${runLen}`;
+      confidence = runLen >= 6 ? 74 : 78;
+    } else if (sides.length >= 3 && sides[0] !== sides[1] && sides[1] !== sides[2]) {
+      signal = flip(sides[0]);
+      mode = 'ZIGZAG';
+      confidence = 76;
+    } else {
+      if (runLen === 2) {
+        signal = sides[0];
+        mode = lossStreak >= 2 ? 'PAIR L2-FLIP' : 'PAIR-2';
+        confidence = 72;
+      } else {
+        const big6 = sides.slice(0, 6).filter(s => s === 'BIG').length;
+        signal = big6 >= 3 ? 'BIG' : 'SMALL';
+        mode = lossStreak >= 2 ? `MAJ6(${big6}B) L2-FLIP` : `MAJ6(${big6}B)`;
+        confidence = 68;
+      }
+      if (lossStreak >= 2) signal = flip(signal);
+    }
+
+    return {
+      signal,
+      num: pickHotDigit(nums, signal === 'BIG', seed),
+      mode,
+      confidence
+    };
   }
 
-  /** Evaluates ALINE_LOGIC directly against the target betting period string. */
-  function computeAlinePredictionForTarget(targetIssue, mode) {
-    const targetDigits = String(targetIssue || '').replace(/[^0-9]/g, '');
-    if (!targetDigits) return null;
-    const lastDigit = parseInt(targetDigits.slice(-1), 10);
-    const entry = ALINE_LOGIC[lastDigit] || ALINE_LOGIC[0];
-    const ri = entry.n;
-    const tail5 = targetDigits.slice(-5);
-    const confVal = (96 + ((ri * 7 + parseInt(tail5 || '10254', 10)) % 35) / 10).toFixed(1);
+  // Continuous chronological strategy loss counter across settled history
+  // Tracks overall consecutive strategy lossStreak (fed into computeAnshPrediction)
+  function analyzeContinuousHistory(rawList, sincePeriod) {
+    const src = (rawList && rawList.length) ? rawList : LOTTERY_HISTORY;
+    if (!src || src.length < 2) {
+      return {
+        lossStreak: 0,
+        postCooldownLossStreak: 0,
+        latestSettledIssue: src && src[0] ? String(src[0].issueNumber || src[0].period || '') : null
+      };
+    }
+    const winList = src.slice(0, 60); // sorted newest -> oldest
+    const minPrior = winList.length >= 20 ? 10 : Math.min(5, Math.max(1, winList.length - 2));
+    const startIdx = Math.max(0, winList.length - 1 - minPrior);
+    let sinceBig = null;
+    try {
+      if (sincePeriod && /^\d+$/.test(String(sincePeriod))) sinceBig = BigInt(String(sincePeriod));
+    } catch (e) { }
+
+    let simLossStreak = 0;
+    let postCooldownLossStreak = 0;
+    for (let i = startIdx; i >= 0; i--) {
+      const target = winList[i];
+      const priorList = winList.slice(i + 1, i + 11);
+      const actualNum = parseInt(target.number, 10);
+      if (isNaN(actualNum) || !priorList.length) continue;
+      const actualSize = actualNum >= 5 ? 'BIG' : 'SMALL';
+      const targetIssue = String(target.issueNumber || target.period || '');
+      const priorIssue = String(priorList[0].issueNumber || priorList[0].period || '');
+      const pred = computeAnshPrediction(priorIssue, priorList, simLossStreak);
+      const isWin = (pred.signal === actualSize);
+
+      if (isWin) {
+        simLossStreak = 0;
+      } else {
+        simLossStreak++;
+      }
+
+      if (sinceBig !== null && /^\d+$/.test(targetIssue)) {
+        try {
+          if (BigInt(targetIssue) > sinceBig) {
+            postCooldownLossStreak = isWin ? 0 : (postCooldownLossStreak + 1);
+          } else {
+            postCooldownLossStreak = 0;
+          }
+        } catch (e) { }
+      } else {
+        postCooldownLossStreak = simLossStreak;
+      }
+    }
     return {
-      period: targetDigits,
-      mode: mode || GAME_MODE || '30S',
-      size: entry.s,
-      sureNum: ri,
-      lastDigit,
-      confidence: confVal,
-      ruleText: `PERIOD *${lastDigit} -> LOGIC[${lastDigit}] = ${entry.s} (#${ri})`
+      lossStreak: simLossStreak,
+      postCooldownLossStreak,
+      latestSettledIssue: String(winList[0].issueNumber || winList[0].period || '')
     };
   }
 
   function computePrediction() {
-    const list = (CURRENT_API_DRAWS && CURRENT_API_DRAWS.length > 0) ? CURRENT_API_DRAWS : LOTTERY_HISTORY;
-    const curDigits = String(currentPeriod || '').replace(/[^0-9]/g, '');
-
-    let res = null;
-    if (curDigits.length >= 6) {
-      res = computeAlinePredictionForTarget(curDigits, GAME_MODE);
-    } else if (list && list.length > 0) {
-      const latestIssue = String(list[0].issueNumber || list[0].period || '');
-      res = computeAlinePrediction(latestIssue, GAME_MODE);
-    }
-
-    if (!res) {
+    const list = (CURRENT_API_DRAWS && CURRENT_API_DRAWS.length >= 3) ? CURRENT_API_DRAWS : LOTTERY_HISTORY;
+    if (!list || list.length < 3) {
       return {
         prediction: 'BIG',
         oppNums: [5],
-        patternLabel: 'ALINE VIP: SYNCING PERIOD...',
-        confidence: '96.0',
-        histLossStreak: LOSS_STREAK,
+        patternLabel: 'ANSH VIP: SYNCING DRAWS...',
+        confidence: 50,
+        histLossStreak: 0,
         postCooldownLossStreak: 0,
         noData: true
       };
     }
 
+    const histStats = analyzeContinuousHistory(
+      LOTTERY_HISTORY.length >= list.length ? LOTTERY_HISTORY : list,
+      nextAllowedPeriod ? cooldownArmedPeriod : null
+    );
+    const latestIssue = String(list[0].issueNumber || list[0].period || currentPeriod || '');
+    const res = computeAnshPrediction(latestIssue, list, histStats.lossStreak);
+
     return {
-      prediction: res.size,
-      oppNums: [res.sureNum],
-      targetNum: res.sureNum,
-      selectedEngine: 'ALINE_VIP',
-      regime: `PERIOD *${res.lastDigit}`,
-      histLossStreak: LOSS_STREAK,
-      postCooldownLossStreak: 0,
-      patternLabel: `ALINE VIP [PERIOD *${res.lastDigit}] (#${res.sureNum})`,
+      prediction: res.signal,
+      oppNums: [res.num],
+      targetNum: res.num,
+      selectedEngine: 'ANSH_VIP',
+      regime: res.mode,
+      histLossStreak: histStats.lossStreak,
+      postCooldownLossStreak: histStats.postCooldownLossStreak,
+      patternLabel: `ANSH VIP [${res.mode}] (#${res.num} · L${histStats.lossStreak})`,
       confidence: res.confidence,
       noData: false
     };
