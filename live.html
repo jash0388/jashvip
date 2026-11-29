@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>👑 JASH VIP · LIVE BET LOG</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{background:#0b0c1e;color:#e0ffe4;font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh;padding:12px}
+  h1{text-align:center;font-size:1.3rem;letter-spacing:2px;color:#00ffc8;text-shadow:0 0 14px #00ffc855;margin-bottom:8px}
+  .sub{text-align:center;font-size:.7rem;color:#556;margin-bottom:14px;letter-spacing:1px}
+  .live-badge{display:inline-flex;align-items:center;gap:5px;background:#0d1f1a;border:1px solid #00ffc830;border-radius:20px;padding:3px 10px;font-size:.65rem;color:#00ffc8;letter-spacing:1px;margin-bottom:16px}
+  .dot{width:8px;height:8px;border-radius:50%;background:#00ff88;animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
+  .header-row{display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+
+  /* Stats */
+  .stats{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:16px}
+  .stat{background:#111327;border-radius:10px;padding:10px 18px;min-width:90px;text-align:center;border:1px solid #1a2040}
+  .stat .val{font-size:1.6rem;font-weight:700;line-height:1}
+  .stat .lbl{font-size:.6rem;letter-spacing:1px;margin-top:3px;color:#778}
+  .stat.wins .val{color:#00ff88}
+  .stat.losses .val{color:#ff4466}
+  .stat.rate .val{color:#ffcc00}
+  .stat.total .val{color:#00c8ff}
+
+  /* Controls */
+  .controls{display:flex;gap:8px;justify-content:center;margin-bottom:12px;flex-wrap:wrap}
+  button{background:#111327;border:1px solid #223;color:#aac;border-radius:8px;padding:6px 16px;cursor:pointer;font-size:.75rem;letter-spacing:1px;transition:all .15s}
+  button:hover{background:#1a2040;border-color:#00ffc860;color:#00ffc8}
+  #btnClear{border-color:#ff446640;color:#ff7799}
+  #btnClear:hover{background:#1a0010;border-color:#ff4466;color:#ff4466}
+
+  /* Table */
+  .wrap{overflow-x:auto;border-radius:12px;border:1px solid #1a2040}
+  table{width:100%;border-collapse:collapse;min-width:420px}
+  thead th{background:#0d1222;color:#556;font-size:.62rem;letter-spacing:1px;padding:8px 10px;text-align:left;border-bottom:1px solid #1a2040}
+  tbody tr{border-bottom:1px solid #131629;transition:background .1s}
+  tbody tr:hover{background:#131629}
+  tbody td{padding:7px 10px;font-size:.75rem;font-family:monospace}
+  tr.WIN td{background:#00ff8808}
+  tr.WIN .badge{background:#00ff8822;color:#00ff88;border:1px solid #00ff8840}
+  tr.LOSS td{background:#ff446608}
+  tr.LOSS .badge{background:#ff446622;color:#ff4466;border:1px solid #ff446640}
+  tr.PENDING td{background:#ffcc0008}
+  tr.PENDING .badge{background:#ffcc0022;color:#ffcc00;border:1px solid #ffcc0040}
+  .badge{display:inline-block;border-radius:5px;padding:2px 7px;font-size:.65rem;letter-spacing:.5px;font-weight:700}
+  .pred{color:#00c8ff;font-weight:700}
+  .actual{color:#e0ffe4}
+  .period-col{color:#556;font-size:.7rem}
+  .mode-col{color:#a0b;font-size:.68rem}
+  .stake-col{color:#ffcc00;font-size:.7rem}
+  .ts-col{color:#334;font-size:.62rem}
+
+  .empty{text-align:center;padding:32px;color:#334;font-size:.8rem;letter-spacing:1px}
+  .error-msg{text-align:center;color:#ff4466;font-size:.7rem;padding:8px}
+
+  @media(max-width:500px){
+    tbody td{padding:5px 7px;font-size:.68rem}
+    .stat{padding:8px 12px;min-width:70px}
+    .stat .val{font-size:1.3rem}
+  }
+</style>
+</head>
+<body>
+
+<h1>👑 JASH VIP · LIVE BET LOG</h1>
+<p class="sub">REAL-TIME WIN / LOSS TRACKER</p>
+
+<div class="header-row">
+  <span class="live-badge"><span class="dot"></span> LIVE · REFRESH 3s</span>
+</div>
+
+<div class="stats">
+  <div class="stat wins">
+    <div class="val" id="sWins">0</div>
+    <div class="lbl">WINS</div>
+  </div>
+  <div class="stat losses">
+    <div class="val" id="sLosses">0</div>
+    <div class="lbl">LOSSES</div>
+  </div>
+  <div class="stat rate">
+    <div class="val" id="sRate">—</div>
+    <div class="lbl">WIN RATE</div>
+  </div>
+  <div class="stat total">
+    <div class="val" id="sTotal">0</div>
+    <div class="lbl">TOTAL</div>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="btnPause" onclick="togglePause()">⏸ PAUSE</button>
+  <button id="btnClear" onclick="clearBets()">🗑 CLEAR</button>
+</div>
+
+<div id="errMsg" class="error-msg" style="display:none"></div>
+
+<div class="wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>PERIOD</th>
+        <th>MODE</th>
+        <th>PRED</th>
+        <th>ACTUAL</th>
+        <th>STATUS</th>
+        <th>STAKE</th>
+        <th>TIME</th>
+      </tr>
+    </thead>
+    <tbody id="betBody">
+      <tr><td colspan="7" class="empty">Waiting for bets…</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<script>
+const API = '/api/live';
+let paused = false;
+let timer;
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btnPause').textContent = paused ? '▶ RESUME' : '⏸ PAUSE';
+  if (!paused) fetchBets();
+}
+
+async function clearBets() {
+  if (!confirm('Clear all bet history?')) return;
+  try {
+    await fetch(API, { method: 'DELETE' });
+    renderBets([]);
+  } catch (e) { showErr(e.message); }
+}
+
+function showErr(msg) {
+  const el = document.getElementById('errMsg');
+  el.textContent = '⚠ ' + msg;
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 4000);
+}
+
+function fmt(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  const p = n => String(n).padStart(2,'0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
+function renderBets(bets) {
+  const tbody = document.getElementById('betBody');
+  if (!bets || !bets.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="empty">No bets yet — start the bot!</td></tr>';
+    document.getElementById('sWins').textContent   = '0';
+    document.getElementById('sLosses').textContent = '0';
+    document.getElementById('sRate').textContent   = '—';
+    document.getElementById('sTotal').textContent  = '0';
+    return;
+  }
+
+  let wins=0, losses=0;
+  bets.forEach(b => {
+    if (b.status === 'WIN')  wins++;
+    if (b.status === 'LOSS') losses++;
+  });
+  const total = bets.length;
+  const settled = wins + losses;
+  document.getElementById('sWins').textContent   = wins;
+  document.getElementById('sLosses').textContent = losses;
+  document.getElementById('sRate').textContent   = settled ? (wins/settled*100).toFixed(1)+'%' : '—';
+  document.getElementById('sTotal').textContent  = total;
+
+  tbody.innerHTML = bets.map(b => {
+    const st = b.status || 'PENDING';
+    const actual = b.actualNumber !== null && b.actualNumber !== undefined
+      ? b.actualNumber + (b.actualSize ? ' · ' + b.actualSize : '')
+      : '—';
+    return `<tr class="${st}">
+      <td class="period-col">${b.period || '—'}</td>
+      <td class="mode-col">${b.mode || '—'}</td>
+      <td class="pred">${b.prediction || '—'}</td>
+      <td class="actual">${actual}</td>
+      <td><span class="badge">${st}</span></td>
+      <td class="stake-col">${b.stake ? '₹'+b.stake : '—'}</td>
+      <td class="ts-col">${fmt(b.ts)}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function fetchBets() {
+  if (paused) return;
+  try {
+    const r = await fetch(API + '?_=' + Date.now());
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    renderBets(data.bets || []);
+  } catch (e) {
+    showErr('Fetch failed: ' + e.message);
+  }
+}
+
+fetchBets();
+timer = setInterval(fetchBets, 3000);
+</script>
+</body>
+</html>

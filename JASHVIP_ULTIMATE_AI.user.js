@@ -1,8 +1,12 @@
 // ==UserScript==
-// @name         JASH VIP ULTIMATE 1 — WinGo 12-Engine BIG & SMALL Prediction HUD & AutoBet (1M & 30S)
+// @name         JASH VIP ULTIMATE 1 — WinGo BIG & SMALL Prediction HUD & AutoBet (1M & 30S)
 // @namespace    https://github.com/jash0388/jashvip
-// @version      46.0
-// @description  👑 JASH VIP V46 · Anti-Whipsaw Trend Lock (No More BSBSBS Flipping), Dominant Market Follower, 30S Auto-Sync & Unlimited Martingale.
+// @version      61.0
+// @description  👑 JASH VIP V61.0 · ANSH X VIP Prediction, Continuous Play Until Loss + Normal 1-15 RNG Wait on Loss (No 3L Override), Take Profit & Guaranteed Martingale.
+// @match        *://*.raxiwin.club/*
+// @match        *://*.raxiwin.*/*
+// @match        *://*.dmplay0.com/*
+// @match        *://*.dmplay*.com/*
 // @match        *://*.dmfirst7.com/*
 // @match        *://*.dmfirst0.com/*
 // @match        *://*.dmfirst*.com/*
@@ -24,12 +28,55 @@
 (function () {
   'use strict';
 
-  if (window.__JASH_VIP_ULTIMATE_ACTIVE__) return;
+  // Helpers to check whether the current frame is a visible top/game viewport (checked dynamically so 0x0 document-start iframes are never killed)
+  function isTinySubframeNow() {
+    try {
+      return window !== window.top && ((window.innerWidth > 0 && window.innerWidth < 200) || (window.innerHeight > 0 && window.innerHeight < 200) || (window.innerWidth === 0 && window.innerHeight === 0));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  if (window.__JASH_VIP_ULTIMATE_ACTIVE__) {
+    try {
+      const prevHud = document.getElementById('jash-hud');
+      if (prevHud) {
+        prevHud.style.display = 'block';
+        return;
+      }
+    } catch (e) { }
+  }
   window.__JASH_VIP_ULTIMATE_ACTIVE__ = true;
 
+  // Crash-proof Storage Helpers (never fail if localStorage is restricted at document-start)
+  const memStore = new Map();
+  function safeGet(key, fallback = null) {
+    try {
+      const v = localStorage.getItem(key);
+      if (v !== null) return v;
+    } catch (e) { }
+    try {
+      if (typeof GM_getValue === 'function') {
+        const gv = GM_getValue(key, null);
+        if (gv !== null && gv !== undefined) return String(gv);
+      }
+    } catch (e) { }
+    return memStore.has(key) ? memStore.get(key) : fallback;
+  }
+  function safeSet(key, val) {
+    const str = String(val);
+    memStore.set(key, str);
+    try { localStorage.setItem(key, str); } catch (e) { }
+    try { if (typeof GM_setValue === 'function') GM_setValue(key, str); } catch (e) { }
+  }
+  function safeRemove(key) {
+    memStore.delete(key);
+    try { localStorage.removeItem(key); } catch (e) { }
+  }
+
   console.log(
-    "%c👑 JASH VIP ULTIMATE V46 · ANTI-WHIPSAW TREND LOCK & UNLIMITED MARTINGALE ACTIVE",
-    "background:linear-gradient(135deg,#00f5a0,#00d9ff,#ff3366);color:#000;font-size:15px;font-weight:900;padding:8px 16px;border-radius:8px;box-shadow:0 0 25px rgba(0,245,160,0.6);"
+    "%c👑 JASH VIP ULTIMATE V61.0 · ANSH X VIP + PLAY UNTIL LOSS + NORMAL 1-15 RNG WAIT ACTIVE",
+    "background:linear-gradient(135deg,#00f5a0,#00d9ff,#8b5cf6);color:#000;font-size:15px;font-weight:900;padding:8px 16px;border-radius:8px;box-shadow:0 0 25px rgba(0,245,160,0.6);"
   );
 
   // ── 1. WAKE LOCK & PREVENT SLEEP ──────────────────────────
@@ -37,7 +84,7 @@
   async function requestWakeLock() {
     try {
       if ('wakeLock' in navigator) wakeLockObj = await navigator.wakeLock.request('screen');
-    } catch (e) {}
+    } catch (e) { }
   }
   setInterval(requestWakeLock, 8000);
   requestWakeLock();
@@ -56,565 +103,154 @@
     GAME_MODE = '1M';
   }
 
-  let BASE_BET = parseInt(localStorage.getItem('JASH_BASE_BET') || '3', 10);
-  if (isNaN(BASE_BET) || BASE_BET < 1) BASE_BET = 3;
+  // User Configurable Base Stake & Martingale Progression (Dynamic scaling from Base)
+  let BASE_MAIN_BET = parseInt(safeGet('JASH_BASE_MAIN', '5'), 10);
+  if (isNaN(BASE_MAIN_BET) || BASE_MAIN_BET < 1) BASE_MAIN_BET = 5;
 
-  // UNLIMITED MARTINGALE PROGRESSION (Continuous doubling until WIN)
-  function getStakeForStep(base, step) {
-    const b = Math.max(1, parseInt(base, 10) || 3);
+  let BASE_OPP_BET = 2;
+  let MARTINGALE_MODE = '2X';
+  let HEDGE_MULTIPLIES = false;
+
+  function getStakeForStep(step) {
     const s = Math.max(0, parseInt(step, 10) || 0);
-    if (s === 0) return b;
-    if (s === 1) return (b * 2) + 1; // e.g. 7 if base 3, 5 if base 2
-    return ((b * 2) + 1) * Math.pow(2, s - 1); // 14, 28, 56, 112, 224, 448, 896...
+    const base = Math.max(1, parseInt(BASE_MAIN_BET, 10) || 5);
+    if (base === 5) {
+      const table5 = [5, 11, 24, 53, 116, 255, 560, 1230, 2700, 5940, 13000, 28600];
+      if (s < table5.length) return table5[s];
+      let cur = table5[table5.length - 1];
+      let cumLoss = table5.reduce((a, b) => a + b, 0);
+      for (let i = table5.length; i <= s; i++) {
+        cur = Math.ceil((cumLoss + base) / 0.96);
+        cumLoss += cur;
+      }
+      return cur;
+    }
+    // Dynamic 1.96x payout recovery: each step covers all accumulated losses + base target profit
+    let cur = base;
+    let cumLoss = base;
+    for (let i = 1; i <= s; i++) {
+      cur = Math.ceil((cumLoss + base) / 0.96);
+      cumLoss += cur;
+    }
+    return cur;
+  }
+
+  function getProgressionPreview() {
+    const s0 = getStakeForStep(0);
+    const s1 = getStakeForStep(1);
+    const s2 = getStakeForStep(2);
+    const s3 = getStakeForStep(3);
+    return `${s0} ➔ ${s1} ➔ ${s2} ➔ ${s3}`;
   }
 
   let currentEngineLevel = 1;
-  let wins            = parseInt(localStorage.getItem('JASH_WINS') || '0', 10);
-  let losses          = parseInt(localStorage.getItem('JASH_LOSSES') || '0', 10);
-  let martingaleStep  = parseInt(localStorage.getItem('JASH_STEP') || '0', 10);
-  let LOSS_STREAK     = parseInt(localStorage.getItem('JASH_LOSS_STREAK') || '0', 10);
-  let currentBet      = getStakeForStep(BASE_BET, martingaleStep);
-  let running         = false;
-  let isMinimized     = false;
+  let wins = parseInt(safeGet('JASH_WINS', '0'), 10) || 0;
+  let losses = parseInt(safeGet('JASH_LOSSES', '0'), 10) || 0;
+  let martingaleStep = parseInt(safeGet('JASH_STEP', '0'), 10) || 0;
+  let LOSS_STREAK = parseInt(safeGet('JASH_LOSS_STREAK', '0'), 10) || 0;
+  let running = false;
+  let isMinimized = false;
 
-  let currentPeriod   = null;
-  let lastPredicted   = localStorage.getItem('JASH_LAST_PRED') || null;
-  let lastBetPeriod   = localStorage.getItem('JASH_LAST_BET_P') || null;
-  let pendingBet      = null;
+  // 🎯 TAKE PROFIT (MAX WIN STOP) STATE
+  let TP_ENABLED = safeGet('JASH_TP_ENABLED', 'false') === 'true';
+  let TP_TARGET = parseInt(safeGet('JASH_TP_TARGET', '5'), 10);
+  if (isNaN(TP_TARGET) || TP_TARGET < 1) TP_TARGET = 5;
+  let TP_UNIT = safeGet('JASH_TP_UNIT', 'WINS') === 'PROFIT' ? 'PROFIT' : 'WINS';
+  let tpSessionWins = parseInt(safeGet('JASH_TP_SESS_WINS', '0'), 10) || 0;
+  let tpSessionProfit = parseFloat(safeGet('JASH_TP_SESS_PROFIT', '0')) || 0;
+  let tpTriggered = false;
+
+  let currentPeriod = null;
+  let lastPredicted = safeGet('JASH_LAST_PRED', null);
+  let lastTargetNums = [0, 2];
+  let lastBetPeriod = safeGet('JASH_LAST_BET_P', null);
+  let pendingBet = null;
   let isBettingInProgress = false;
+  let lastBetTime = 0;
+  let bettingStatusText = 'IDLE · READY TO START';
 
-  let PLACED_PERIODS      = new Set();
-  let RESOLVED_PERIODS    = new Set();
+  // 🔄 PLAY UNTIL LOSS + NORMAL 1-15 RNG SKIP CYCLE AFTER LOSS (NO 3L OVERRIDE)
+  let activeWinStreak = parseInt(safeGet('JASH_ACTIVE_WIN_STREAK', '0'), 10) || 0;
+  let cooldownArmedPeriod = safeGet('JASH_COOLDOWN_FROM', null);
+  let nextAllowedPeriod = null;
+  let cooldownSkipCount = 0;
+  try {
+    const savedP = safeGet('JASH_NEXT_ALLOWED_P', null);
+    if (savedP) nextAllowedPeriod = BigInt(savedP);
+    const savedSkip = safeGet('JASH_SKIP_ROUNDS', null);
+    if (savedSkip) cooldownSkipCount = parseInt(savedSkip, 10) || 0;
+  } catch (e) { }
+
+  let PLACED_PERIODS = new Set();
+  let RESOLVED_PERIODS = new Set();
   let LOCKED_TIME_BUCKETS = new Set();
+  const FAILED_RETRY_MAP = new Map();
+  let lastConfirmAttempted = false;
+
+  function getPeriodSeriesTag(pStr) {
+    const s = String(pStr || '');
+    if (s.includes('10005')) return '30S';
+    if (s.includes('10001')) return '1M';
+    return null;
+  }
 
   let RECORDED_BETS = [];
   try {
-    const saved = localStorage.getItem('JASH_BETS');
-    if (saved) RECORDED_BETS = JSON.parse(saved);
-  } catch (e) {}
+    const saved = safeGet('JASH_BETS', null);
+    if (saved) {
+      const raw = JSON.parse(saved);
+      if (Array.isArray(raw)) {
+        // Deduplicate existing history so no period ever shows twice
+        const seenP = new Set();
+        RECORDED_BETS = raw.filter(b => {
+          const p = String(b.period || '').trim();
+          if (!p || seenP.has(p)) return false;
+          seenP.add(p);
+          return true;
+        });
+      }
+    }
+  } catch (e) { }
+
+  // Populate PLACED_PERIODS from loaded history to prevent duplicate bets across reloads
+  RECORDED_BETS.forEach(b => {
+    if (b.period) {
+      PLACED_PERIODS.add('P_' + b.period);
+      PLACED_PERIODS.add(String(b.period));
+    }
+  });
 
   function persistAll() {
+    safeSet('JASH_MODE', GAME_MODE);
+    safeSet('JASH_BASE_MAIN', BASE_MAIN_BET);
+    safeSet('JASH_BASE_OPP', BASE_OPP_BET);
+    safeSet('JASH_MART_MODE', MARTINGALE_MODE);
+    safeSet('JASH_HEDGE_MULT', HEDGE_MULTIPLIES ? 'true' : 'false');
+    safeSet('JASH_WINS', wins);
+    safeSet('JASH_LOSSES', losses);
+    safeSet('JASH_STEP', martingaleStep);
+    safeSet('JASH_LOSS_STREAK', LOSS_STREAK);
+    safeSet('JASH_TP_ENABLED', TP_ENABLED ? 'true' : 'false');
+    safeSet('JASH_TP_TARGET', TP_TARGET);
+    safeSet('JASH_TP_UNIT', TP_UNIT);
+    safeSet('JASH_TP_SESS_WINS', tpSessionWins);
+    safeSet('JASH_TP_SESS_PROFIT', tpSessionProfit.toFixed(2));
+    safeSet('JASH_ACTIVE_WIN_STREAK', activeWinStreak);
+    safeRemove('JASH_BURST_COUNT');
+    if (nextAllowedPeriod) {
+      safeSet('JASH_NEXT_ALLOWED_P', nextAllowedPeriod.toString());
+      safeSet('JASH_SKIP_ROUNDS', cooldownSkipCount);
+      if (cooldownArmedPeriod) safeSet('JASH_COOLDOWN_FROM', cooldownArmedPeriod);
+    } else {
+      safeRemove('JASH_NEXT_ALLOWED_P');
+      safeRemove('JASH_SKIP_ROUNDS');
+      safeRemove('JASH_COOLDOWN_FROM');
+    }
+    if (lastPredicted) safeSet('JASH_LAST_PRED', lastPredicted);
+    if (lastBetPeriod) safeSet('JASH_LAST_BET_P', lastBetPeriod);
     try {
-      localStorage.setItem('JASH_MODE', GAME_MODE);
-      localStorage.setItem('JASH_BASE_BET', BASE_BET.toString());
-      localStorage.setItem('JASH_WINS', wins.toString());
-      localStorage.setItem('JASH_LOSSES', losses.toString());
-      localStorage.setItem('JASH_STEP', martingaleStep.toString());
-      localStorage.setItem('JASH_LOSS_STREAK', LOSS_STREAK.toString());
-      if (lastPredicted) localStorage.setItem('JASH_LAST_PRED', lastPredicted);
-      if (lastBetPeriod) localStorage.setItem('JASH_LAST_BET_P', lastBetPeriod);
-      localStorage.setItem('JASH_BETS', JSON.stringify(RECORDED_BETS.slice(0, 30)));
-    } catch (e) {}
-  }
-
-  // ── 3. 100% EXACT MASTER CONSENSUS ENGINES (FROM LIVE SITE) ──
-  function getSize(number) {
-    return parseInt(number, 10) >= 5 ? 'BIG' : 'SMALL';
-  }
-  function opp(size) {
-    return size === 'BIG' ? 'SMALL' : 'BIG';
-  }
-
-  function getRuns(sizes) {
-    const runs = [];
-    if (!sizes.length) return runs;
-    let cur = sizes[0], len = 1;
-    for (let i = 1; i < sizes.length; i++) {
-      if (sizes[i] === cur) len++;
-      else {
-        runs.push({ size: cur, len });
-        cur = sizes[i];
-        len = 1;
-      }
-    }
-    runs.push({ size: cur, len });
-    return runs;
-  }
-
-  // 1. APEX TITAN CADENCE ENGINE (TRUE CHRONOLOGICAL MOMENTUM & RECOVERY)
-  function apexTitanEngine(sizes, lossStreak) {
-    const chron = sizes.slice().reverse(); // Chronological: [oldest ... newest]
-    const runs = getRuns(chron);
-    const cRun = runs[runs.length - 1]; // Current active run
-    const cSide = cRun ? cRun.size : sizes[0];
-    const cLen = cRun ? cRun.len : 1;
-    const pRun = runs.length >= 2 ? runs[runs.length - 2] : { size: opp(cSide), len: 0 };
-    const lastS = chron[chron.length - 1]; // Current newest draw
-
-    let alt = 0;
-    for (let i = runs.length - 1; i >= 0; i--) {
-      if (runs[i].len === 1) alt++;
-      else break;
-    }
-
-    if (lossStreak >= 2) {
-      if (cLen >= 3) return { vote: cSide, reg: '🛑 L3 DRAGON LOCK' };
-      if (cLen === 2 && pRun.len === 2) return { vote: opp(cSide), reg: '🛑 L3 2-2 CUT' };
-      if (alt >= 2) return { vote: opp(lastS), reg: '🛑 L3 CHOP FLIP' };
-      if (cLen === 1) return { vote: opp(cSide), reg: '🛑 L3 SINGLE CUT' };
-      return { vote: cSide, reg: '🛑 L3 DOUBLET' };
-    } else if (lossStreak === 1) {
-      if (cLen >= 3) return { vote: cSide, reg: '🛡️ L2 DRAGON RIDE' };
-      if (cLen === 2 && pRun.len === 2) return { vote: opp(cSide), reg: '🛡️ L2 2-2 CUT' };
-      if (alt >= 2) return { vote: opp(lastS), reg: '🛡️ L2 CHOP FLIP' };
-      if (cLen === 1) return { vote: opp(cSide), reg: '🛡️ L2 SINGLE CUT' };
-      return { vote: cSide, reg: '🛡️ L2 DOUBLET' };
-    } else {
-      if (cLen >= 3) return { vote: cSide, reg: '🌊 L1 DRAGON RIDE' };
-      if (cLen === 2 && pRun.len === 2) return { vote: opp(cSide), reg: '🌊 L1 2-2 CUT' };
-      if (cLen === 2) return { vote: cSide, reg: '🌊 L1 DOUBLET RIDE' };
-      if (alt >= 2) return { vote: opp(lastS), reg: '⚡ L1 CHOP OSC' };
-      if (cLen === 1) return { vote: opp(cSide), reg: '🌊 L1 SINGLE CUT' };
-      return { vote: cSide, reg: '🌊 L1 MOMENTUM' };
-    }
-  }
-
-  // 2. RADHE HACK 2-3 LEVEL FIX
-  function radheEngine(list) {
-    let sizes = list.slice(0, 12).map(item => getSize(item.number));
-    let consecutiveCount = 1;
-    for (let i = 1; i < sizes.length; i++) {
-      if (sizes[i] === sizes[0]) consecutiveCount++; else break;
-    }
-    if (consecutiveCount >= 4) return sizes[0];
-    let isAlternating = true;
-    for (let i = 0; i < 4; i++) {
-      if (sizes[i] === sizes[i + 1]) { isAlternating = false; break; }
-    }
-    if (isAlternating) return sizes[0] === 'BIG' ? 'SMALL' : 'BIG';
-    let weightSum = 0;
-    for (let i = 0; i < Math.min(list.length, 6); i++) {
-      let num = parseInt(list[i].number, 10);
-      let pWeight = (6 - i) * 3;
-      weightSum += (num >= 5) ? pWeight : -pWeight;
-    }
-    return weightSum >= 0 ? 'BIG' : 'SMALL';
-  }
-
-  // 3. SURESH VIP SUPREME V15
-  function sureshEngine(list) {
-    let bigs = 0, smalls = 0;
-    for (let i = 0; i < Math.min(10, list.length); i++) {
-      const num = parseInt(list[i].number, 10);
-      const weight = (10 - i);
-      if (num >= 5) bigs += weight; else smalls += weight;
-    }
-    const last3 = list.slice(0, 3).map(x => getSize(x.number));
-    if (last3[0] === last3[1] && last3[1] === last3[2]) {
-      return last3[0];
-    }
-    return bigs >= smalls ? 'BIG' : 'SMALL';
-  }
-
-  // 4. QUANTUM MARKOV 2-GRAM (TRUE FORWARD TIME PREDICTOR)
-  function markovEngine(sizes) {
-    if (sizes.length < 5) return sizes[0];
-    const chron = sizes.slice().reverse(); // Chronological: [oldest ... newest]
-    const n = chron.length;
-    const s1 = chron[n - 2];
-    const s0 = chron[n - 1];
-    let nextB = 0, nextS = 0;
-    for (let i = 0; i < n - 2; i++) {
-      if (chron[i] === s1 && chron[i + 1] === s0) {
-        if (chron[i + 2] === 'BIG') nextB++;
-        else if (chron[i + 2] === 'SMALL') nextS++;
-      }
-    }
-    if (nextB > nextS) return 'BIG';
-    if (nextS > nextB) return 'SMALL';
-    return s0;
-  }
-
-  // 5. TGX 6-LOGIC ENSEMBLE
-  function tgxLogic1(nums, sizes) {
-    const n1 = nums[0], n2 = nums[1] || nums[0];
-    const n9 = nums[8] || nums[nums.length - 1], n10 = nums[9] || nums[nums.length - 1];
-    let total = Math.abs((n1 - n2) + (n9 - n10)) % 10;
-    let bigs = 0;
-    for (let i = 0; i < Math.min(5, sizes.length); i++) if (sizes[i] === 'BIG') bigs++;
-    if (bigs >= 4) return total >= 4 ? 'BIG' : 'SMALL';
-    if (bigs <= 1) return total >= 6 ? 'BIG' : 'SMALL';
-    return total >= 5 ? 'BIG' : 'SMALL';
-  }
-
-  function tgxLogic2(nums) {
-    const w = [3, 2, 1, 1, 1];
-    let sum = 0;
-    for (let i = 0; i < Math.min(5, nums.length); i++) sum += nums[i] * w[i];
-    sum += nums[0] * 2;
-    return (sum % 10) >= 5 ? 'BIG' : 'SMALL';
-  }
-
-  function tgxLogic3(nums, sizes) {
-    let vol = 0;
-    for (let i = 0; i < Math.min(5, nums.length - 1); i++) vol += Math.abs(nums[i] - nums[i + 1]);
-    vol = vol / 5;
-    let streak = 1;
-    for (let i = 1; i < Math.min(5, sizes.length); i++) if (sizes[i] === sizes[0]) streak++; else break;
-    let streakScore = streak >= 3 ? -25 : (streak === 2 ? -15 : (vol > 3 ? 10 : 5));
-    let bigCnt = sizes.slice(0, 8).filter(x => x === 'BIG').length;
-    let imbalance = ((bigCnt - 4) / 8) * 100;
-    let pattern = (sizes[0] === sizes[1] && sizes[1] === sizes[2]) ? -35 : (sizes[0] === sizes[1] ? -20 : 25);
-    let total = (streakScore * 0.3) + (imbalance * 0.4) + (pattern * 0.3);
-    return total >= 0 ? 'BIG' : 'SMALL';
-  }
-
-  function tgxLogic4(sizes) {
-    let streak = 1;
-    for (let i = 1; i < sizes.length; i++) if (sizes[i] === sizes[0]) streak++; else break;
-    if (streak >= 2) return sizes[0];
-    let changes = 0;
-    for (let i = 0; i < Math.min(5, sizes.length - 1); i++) if (sizes[i] !== sizes[i + 1]) changes++;
-    if (changes >= 3) return sizes[0] === 'BIG' ? 'SMALL' : 'BIG';
-    return sizes[0];
-  }
-
-  function tgxLogic5(nums) {
-    let ev = 0;
-    for (let i = 0; i < Math.min(6, nums.length); i++) if (nums[i] % 2 === 0) ev++;
-    return ev >= 3 ? 'BIG' : 'SMALL';
-  }
-
-  function tgxLogic6(sizes) {
-    if (sizes.length < 2) return sizes[0];
-    return sizes[0] === sizes[1] ? (sizes[0] === 'BIG' ? 'SMALL' : 'BIG') : sizes[0];
-  }
-
-  /* ---------------------------------------------------------
-     TSX MULTI-ORDER GEOMETRIC PATTERN ENGINE (FROM TSX CRACK MODZ)
-     --------------------------------------------------------- */
-  function tsxGeometricPattern(sizes) {
-    if (sizes.length < 3) return null;
-    const chron = sizes.slice(0, 8).reverse();
-    const n = chron.length;
-    if (n >= 4) {
-      const last4 = chron.slice(-4);
-      if (last4[0] === 'BIG' && last4[1] === 'BIG' && last4[2] === 'SMALL' && last4[3] === 'SMALL') return { pred: 'BIG', name: '2B+2S CYCLE' };
-      if (last4[0] === 'SMALL' && last4[1] === 'SMALL' && last4[2] === 'BIG' && last4[3] === 'BIG') return { pred: 'SMALL', name: '2S+2B CYCLE' };
-    }
-    if (n >= 3) {
-      const last3 = chron.slice(-3);
-      if (last3[0] === 'BIG' && last3[1] === 'BIG' && last3[2] === 'SMALL') return { pred: 'SMALL', name: '2B+2S FORMING' };
-      if (last3[0] === 'SMALL' && last3[1] === 'SMALL' && last3[2] === 'BIG') return { pred: 'BIG', name: '2S+2B FORMING' };
-      if (last3[0] === 'BIG' && last3[1] === 'SMALL' && last3[2] === 'SMALL') return { pred: 'BIG', name: '1B+2S COMPLETE' };
-      if (last3[0] === 'SMALL' && last3[1] === 'BIG' && last3[2] === 'BIG') return { pred: 'SMALL', name: '1S+2B COMPLETE' };
-    }
-    return null;
-  }
-
-  const VORTEX_SIGS = [
-    {n:"Triple Big Push",   s:"BBB",   x:"S", c:71, g:"STREAK"},
-    {n:"Triple Small Push", s:"SSS",   x:"B", c:71, g:"STREAK"},
-    {n:"Mirror Chain BSBSB",s:"BSBSB", x:"S", c:87, g:"MIRROR"},
-    {n:"Mirror Chain SBSBS",s:"SBSBS", x:"B", c:87, g:"MIRROR"},
-    {n:"Zigzag BSBS",       s:"BSBS",  x:"B", c:78, g:"MIRROR"},
-    {n:"Zigzag SBSB",       s:"SBSB",  x:"S", c:78, g:"MIRROR"},
-    {n:"Double Trend BBSS", s:"BBSS",  x:"B", c:76, g:"DOUBLE"},
-    {n:"Double Trend SSBB", s:"SSBB",  x:"S", c:76, g:"DOUBLE"},
-    {n:"Double Cycle BBSSB",s:"BBSSB", x:"B", c:80, g:"DOUBLE"},
-    {n:"Double Cycle SSBBS",s:"SSBBS", x:"S", c:80, g:"DOUBLE"},
-    {n:"Pair Open B",       s:"SBB",   x:"S", c:62, g:"DOUBLE"},
-    {n:"Pair Open S",       s:"BSS",   x:"B", c:62, g:"DOUBLE"},
-    {n:"Three in One B",    s:"BBBSB", x:"B", c:79, g:"GROUP"},
-    {n:"Three in One S",    s:"SSSBS", x:"S", c:79, g:"GROUP"},
-    {n:"Two in One B",      s:"BBSBB", x:"S", c:75, g:"GROUP"},
-    {n:"Two in One S",      s:"SSBSS", x:"B", c:75, g:"GROUP"},
-    {n:"Three in Two B",    s:"BBBSS", x:"B", c:77, g:"GROUP"},
-    {n:"Three in Two S",    s:"SSSBB", x:"S", c:77, g:"GROUP"},
-    {n:"Big Wall Break",    s:"BBBBS", x:"S", c:74, g:"BREAK"},
-    {n:"Small Wall Break",  s:"SSSSB", x:"B", c:74, g:"BREAK"},
-    {n:"Trap Reversal B",   s:"SBBBS", x:"B", c:72, g:"BREAK"},
-    {n:"Trap Reversal S",   s:"BSSSB", x:"S", c:72, g:"BREAK"},
-    {n:"Snap Back B",       s:"BSSB",  x:"S", c:68, g:"BREAK"},
-    {n:"Snap Back S",       s:"SBBS",  x:"B", c:68, g:"BREAK"},
-    {n:"Sandwich B-S-B",    s:"BBSBS", x:"B", c:73, g:"TRAP"},
-    {n:"Sandwich S-B-S",    s:"SSBSB", x:"S", c:73, g:"TRAP"},
-    {n:"Ladder Up",         s:"SSBBB", x:"S", c:70, g:"TRAP"},
-    {n:"Ladder Down",       s:"BBSSS", x:"B", c:70, g:"TRAP"},
-    {n:"Single Alternate",  s:"BSB",   x:"S", c:64, g:"MIRROR"},
-    {n:"Single Alternate R",s:"SBS",   x:"B", c:64, g:"MIRROR"}
-  ];
-
-  function scanVortexSignatures(sizes) {
-    const win = sizes.slice(0, 5).map(s => s[0]).reverse().join("");
-    for (const p of VORTEX_SIGS) {
-      if (win.endsWith(p.s)) {
-        return { name: p.n, pred: p.x === "B" ? "BIG" : "SMALL", score: p.c, group: p.g };
-      }
-    }
-    return null;
-  }
-
-  // 6. MASTER COMBINED PREDICTION (100% IDENTICAL TO JASHVIP.VERCEL.APP)
-  function calculateCombinedPrediction(list, activeLevel = 1) {
-    if (!list || list.length < 3) return null;
-
-    const sizes = list.slice(0, 15).map(item => getSize(item.number));
-    const nums = list.slice(0, 15).map(item => parseInt(item.number, 10));
-
-    // Streaks & Alternation
-    let alt = 1;
-    for (let i = 0; i < sizes.length - 1; i++) {
-      if (sizes[i] !== sizes[i + 1]) alt++;
-      else break;
-    }
-
-    let streak = 1;
-    for (let i = 0; i < sizes.length - 1; i++) {
-      if (sizes[i] === sizes[i + 1]) streak++;
-      else break;
-    }
-
-    const votes = { BIG: 0, SMALL: 0 };
-
-    // Layer 1: Apex Titan Cadence Engine (Jash Autobet)
-    const titan = apexTitanEngine(sizes, Math.max(0, activeLevel - 1));
-    votes[titan.vote] += 3.0;
-
-    // Layer 2: Radhe Hack 2-3 Level Fix
-    const radhe = radheEngine(list);
-    votes[radhe] += 2.0;
-
-    // Layer 3: Suresh VIP Supreme V15
-    const suresh = sureshEngine(list);
-    votes[suresh] += 1.8;
-
-    // Layer 4: Quantum Markov 2-Gram
-    const markov = markovEngine(sizes);
-    votes[markov] += 1.6;
-
-    // Layer 5: TGX 6-Logic Ensemble
-    const l1 = tgxLogic1(nums, sizes); votes[l1] += 1.0;
-    const l2 = tgxLogic2(nums);        votes[l2] += 1.0;
-    const l3 = tgxLogic3(nums, sizes); votes[l3] += 1.0;
-    const l4 = tgxLogic4(sizes);       votes[l4] += 1.0;
-    const l5 = tgxLogic5(nums);        votes[l5] += 0.8;
-    const l6 = tgxLogic6(sizes);       votes[l6] += 1.0;
-
-    // Layer 6: The Paid Pro 3-Round Window
-    const painPro = sizes.slice(0, 3).filter(x => x === 'BIG').length > 1 ? 'BIG' : 'SMALL';
-    votes[painPro] += 1.0;
-
-    // Layer 7: Nexa Pro 15-Round Skew Reversion (only in non-streak L1)
-    const big15 = sizes.slice(0, 15).filter(x => x === 'BIG').length;
-    let nexaVote = 'BALANCED';
-    if (streak < 2 && activeLevel === 1) {
-      if (big15 >= 10) {
-        votes.SMALL += 1.6;
-        nexaVote = 'REV-S';
-      } else if (big15 <= 5) {
-        votes.BIG += 1.6;
-        nexaVote = 'REV-B';
-      }
-    }
-
-    // Layer 8: Harmonic Lag Cycle (from ITACHI PRO s2Cycle)
-    const lags = [1, 2, 3];
-    let bestLag = 0, bestRate = 0;
-    for (const lag of lags) {
-      let match = 0, tot = 0;
-      for (let i = lag; i < sizes.length; i++) {
-        tot++;
-        if (sizes[i] === sizes[i - lag]) match++;
-      }
-      if (tot >= 4 && (match / tot) > bestRate) {
-        bestRate = match / tot;
-        bestLag = lag;
-      }
-    }
-    if (bestRate >= 0.58 && bestLag > 0) {
-      votes[sizes[bestLag - 1]] += 3.5;
-    }
-
-    // Layer 9: Time-Series Autocorrelation (from REAL ON FIN.html)
-    const acN = Math.min(sizes.length, 16);
-    let r1 = 0;
-    if (acN >= 4) {
-      const s = sizes.slice(0, acN).map(x => x === 'BIG' ? 1 : 0);
-      const mean = s.reduce((a, b) => a + b, 0) / acN;
-      let num = 0, den = 0;
-      for (let i = 0; i < acN - 1; i++) num += (s[i] - mean) * (s[i + 1] - mean);
-      for (let i = 0; i < acN; i++) den += (s[i] - mean) ** 2;
-      if (den > 0) r1 = num / den;
-    }
-    if (r1 < -0.15) {
-      votes[opp(sizes[0])] += 3.5; // Anti-persistent alternating chop detected
-    } else if (r1 > 0.20) {
-      votes[sizes[0]] += 3.5; // Persistent streak momentum detected
-    }
-
-    // Layer 10: Multi-Order Geometric Recognition (from TSX CRACK MODZ)
-    const tsx = tsxGeometricPattern(sizes);
-    if (tsx) {
-      votes[tsx.pred] += 4.2;
-    }
-
-    // Layer 11: N-Gram Context Memory (from cracked bt tgx.html)
-    for (const len of [4, 3, 2]) {
-      if (sizes.length > len + 2) {
-        const key = sizes.slice(0, len).join(',');
-        let b = 0, s = 0;
-        for (let i = 1; i < sizes.length - len; i++) {
-          if (sizes.slice(i, i + len).join(',') === key) {
-            if (sizes[i - 1] === 'BIG') b++; else s++;
-          }
-        }
-        if (b + s >= 2 && b !== s) {
-          votes[b > s ? 'BIG' : 'SMALL'] += 3.2;
-          break;
-        }
-      }
-    }
-
-    // Layer 12: Recency-Weighted Momentum (from Diwali Brutal Max / Real Bhai 4)
-    let rwB = 0, rwS = 0;
-    for (let i = 0; i < Math.min(10, sizes.length); i++) {
-      const w = Math.pow(0.82, i);
-      if (sizes[i] === 'BIG') rwB += w; else rwS += w;
-    }
-    votes[rwB >= rwS ? 'BIG' : 'SMALL'] += 2.2;
-
-    // Layer 13: Empirical Streak Extension vs Break (from GHOST V45)
-    let extend = 0, break_ = 0, run = 1;
-    for (let i = sizes.length - 2; i >= 0; i--) {
-      if (sizes[i] === sizes[i + 1]) run++; else run = 1;
-      if (run === streak && sizes[i] === sizes[0]) {
-        if (i - 1 >= 0) { (sizes[i - 1] === sizes[0]) ? extend++ : break_++; }
-      }
-    }
-    const tot = extend + break_;
-    const empiricalCont = tot >= 2 ? (extend / tot) : 0.40;
-
-    // Layer 14: Dynamic Live Alternation Frequency (GHOST V45 x REAL OM)
-    const lookback = Math.min(8, sizes.length - 1);
-    let flips = 0;
-    for (let i = 0; i < lookback; i++) {
-      if (sizes[i] !== sizes[i + 1]) flips++;
-    }
-    const altRate = flips / lookback;
-
-    // Layer 15: Vortex Nova Exact Structural Signatures
-    const vSig = scanVortexSignatures(sizes);
-
-    // Layer 16: Dynamic Live Strategy Auditor (Virtual Win-Rate Tracking)
-    let chopWins = 0, chopTests = 0;
-    for (let k = 1; k <= Math.min(10, sizes.length - 2); k++) {
-      const pastSlice = sizes.slice(k);
-      const actualNext = sizes[k - 1];
-      let pStreak = 1;
-      for (let m = 1; m < pastSlice.length; m++) {
-        if (pastSlice[m] === pastSlice[0]) pStreak++; else break;
-      }
-      if (pStreak === 1) {
-        chopTests++;
-        if (opp(pastSlice[0]) === actualNext) chopWins++;
-      }
-    }
-    const chopAccuracy = chopTests > 0 ? (chopWins / chopTests) : 0.50;
-
-    // Consecutive Alternation Streak (for clean Zigzag identification)
-    let altStreak = 0;
-    for (let j = 0; j < sizes.length - 1; j++) {
-      if (sizes[j] !== sizes[j + 1]) altStreak++;
-      else break;
-    }
-
-    // ── DYNAMIC REGIME & ANTI-WHIPSAW ENGINE ─────────────────
-    // 1. Dominant Market Bias in Last 10 Rounds:
-    const recent10 = sizes.slice(0, 10);
-    const big10 = recent10.filter(x => x === 'BIG').length;
-    const small10 = 10 - big10;
-    const dominantSide = big10 >= 6 ? 'BIG' : (small10 >= 6 ? 'SMALL' : null);
-
-    // 2. Strict Zigzag Qualification: Requires 3+ true alternating transitions AND negative autocorrelation!
-    const isActiveZigzag = (altStreak >= 3 && r1 < -0.10);
-
-    // 3. Strict 2-2 Formation Signature:
-    // Requires exact doublet (YYX) where previous piece was NOT a 3+ streak!
-    const isPair22Forming = (streak === 1 && sizes.length >= 4 && sizes[1] === sizes[2] && sizes[1] !== sizes[0] && sizes[3] !== sizes[1]);
-    const isPair22Complete = (streak === 2 && sizes.length >= 5 && sizes[2] === sizes[3] && sizes[2] !== sizes[0] && sizes[4] !== sizes[2]);
-
-    let patternType = 'consensus';
-    let patternLabel = titan.reg;
-
-    // 4. Balanced Macro Weighting (Gentle bias +1.5 - +2.0 without overriding the 14 quant engines)
-    if (isActiveZigzag) {
-      // Verified active zigzag (3+ consecutive switches with negative autocorrelation)
-      votes[opp(sizes[0])] += 1.8;
-      patternType = 'zigzag';
-      patternLabel = `⚡ ACTIVE ZIGZAG (${altStreak}X)`;
-    } else if (isPair22Complete) {
-      // Complete 2-2: YYXX complete -> break cleanly
-      votes[opp(sizes[0])] += 1.6;
-      patternType = 'cycle';
-      patternLabel = `🛡️ 2-2 PAIR BREAK (${sizes[0]}➔${opp(sizes[0])})`;
-    } else if (isPair22Forming) {
-      // Verified 2-2 forming: YYX -> X
-      votes[sizes[0]] += 1.6;
-      patternType = 'cycle';
-      patternLabel = `🛡️ 2-2 PAIR FORMING (${sizes[0]})`;
-    } else if (streak >= 3) {
-      // Long streak / dragon: Follow dominant side or ride momentum
-      if (streak >= 5 || dominantSide === sizes[0]) {
-        votes[sizes[0]] += 2.0;
-        patternType = 'dragon';
-        patternLabel = `⚡ DRAGON MOMENTUM (${streak}X)`;
-      } else {
-        votes[opp(sizes[0])] += 1.6;
-        patternType = 'cycle';
-        patternLabel = `🛡️ STREAK-${streak} CUT (${sizes[0]}➔${opp(sizes[0])})`;
-      }
-    } else if (streak === 2) {
-      // Doublet: If dominant market side supports this doublet, ride it
-      if (dominantSide === sizes[0]) {
-        votes[sizes[0]] += 1.6;
-        patternType = 'cycle';
-        patternLabel = `⚡ DOUBLET RIDE (${sizes[0]})`;
-      } else {
-        patternType = 'consensus';
-        patternLabel = `⚡ CONSENSUS MATRIX`;
-      }
-    } else {
-      // Streak === 1: Follow dominant market trend if strong, otherwise let quant models decide naturally
-      if (dominantSide) {
-        votes[dominantSide] += 1.6;
-        patternType = 'consensus';
-        patternLabel = `⚡ TREND FOLLOW (${dominantSide} ${Math.max(big10, small10) * 10}%)`;
-      } else {
-        patternType = 'consensus';
-        patternLabel = `⚡ CONSENSUS MATRIX`;
-      }
-    }
-
-    // 5. Anti-Whipsaw Consecutive Loss Stabilizer:
-    // When the table has whipsawed the engine on consecutive losses, LOCK onto the dominant market trend!
-    if (activeLevel >= 3 && dominantSide) {
-      votes[dominantSide] += 2.5;
-      patternLabel = `🛡️ ANTI-WHIPSAW TREND LOCK (${dominantSide})`;
-    }
-
-    const prediction = votes.BIG >= votes.SMALL ? 'BIG' : 'SMALL';
-    const totalScore = votes.BIG + votes.SMALL;
-    const confidence = isChopZone ? 68 : Math.min(98, Math.max(82, Math.round((Math.max(votes.BIG, votes.SMALL) / totalScore) * 100)));
-
-    return {
-      prediction,
-      patternType,
-      patternLabel,
-      confidence,
-      latestIssue: list[0].issueNumber,
-      latestNumber: parseInt(list[0].number, 10),
-      nextPeriod: (BigInt(list[0].issueNumber) + 1n).toString(),
-      models: {
-        l1, l2, l3, l4, l5, l6,
-        titan: titan.vote,
-        radhe,
-        suresh,
-        markov,
-        painPro,
-        nexaVote
-      }
-    };
+      safeSet('JASH_BETS', JSON.stringify(RECORDED_BETS));
+    } catch (e) { }
   }
 
   // ── 5. PERSISTENT DRAW HISTORY & SERVER INTERCEPTION ──────
@@ -658,10 +294,15 @@
     LOTTERY_HISTORY = sorted;
     if (sorted.length > 0) {
       CURRENT_API_DRAWS = sorted.slice(0, 15);
+      try {
+        const apiNext = (BigInt(sorted[0].issueNumber) + 1n).toString();
+        if (!currentPeriod || (/^\d+$/.test(currentPeriod) && BigInt(apiNext) > BigInt(currentPeriod))) {
+          currentPeriod = apiNext;
+        }
+      } catch (e) { }
     }
 
     checkAllPendingBets();
-    updateMasterSignal();
     updateHud();
   }
 
@@ -683,11 +324,11 @@
               ingestDrawList(list);
             }
           }
-        } catch (e) {}
+        } catch (e) { }
       });
       return origXhrSend.apply(this, arguments);
     };
-  } catch (e) {}
+  } catch (e) { }
 
   // Intercept window.fetch for site's internal lottery responses
   try {
@@ -703,16 +344,17 @@
             if (Array.isArray(list) && list.length > 0) {
               ingestDrawList(list);
             }
-          }).catch(() => {});
+          }).catch(() => { });
         }
-      } catch (e) {}
+      } catch (e) { }
       return res;
     };
-  } catch (e) {}
+  } catch (e) { }
 
-  function fetchDrawHistory() {
+  function fetchDrawHistory(force = false) {
     const now = Date.now();
-    if (isFetching || (now - lastFetchedTime < 1800)) return;
+    const minGap = force ? 650 : 1800;
+    if (isFetching || (now - lastFetchedTime < minGap)) return;
     isFetching = true;
     lastFetchedTime = now;
 
@@ -753,7 +395,7 @@
           }
         });
         return;
-      } catch (e) {}
+      } catch (e) { }
     }
 
     fetch(fullUrl)
@@ -767,11 +409,15 @@
 
   function scrapeDomLottery() {
     try {
-      const rows = Array.from(document.querySelectorAll('.record-list .van-row, tr, [class*="record-item"], .game-record .item, .history-item'));
+      // ONLY scrape from Game history table, NEVER from My history!
+      const rows = Array.from(document.querySelectorAll('.game-history tr, [class*="game-history"] tr, .record-list tr, table.van-table tr'));
       const items = [];
       for (const r of rows) {
         if (r.closest('#jash-hud')) continue;
+        if (r.closest('.my-history, [class*="my-history"], [class*="MyHistory"]')) continue;
         const txt = (r.textContent || '').trim();
+        if (txt.includes('Win') || txt.includes('Lose') || txt.includes('₹')) continue;
+
         const pMatch = txt.match(/\b(2026\d{8,14})\b/);
         const nMatch = txt.match(/\b([0-9])\b/);
         if (pMatch && nMatch) {
@@ -786,63 +432,205 @@
       if (items.length > 0) {
         ingestDrawList(items);
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
   setInterval(fetchDrawHistory, 3200);
   setInterval(scrapeDomLottery, 1500);
   fetchDrawHistory();
 
-  // ── 6. MASTER SIGNAL STATE MACHINE ────────────────────────
-  let CURRENT_SIGNAL_PREDICTION = null;
-  let LAST_SYNCED_PERIOD = null;
-
-  function updateMasterSignal() {
-    try {
-      if (!CURRENT_API_DRAWS || CURRENT_API_DRAWS.length < 3) return;
-      const top = CURRENT_API_DRAWS[0];
-
-      const result = calculateCombinedPrediction(CURRENT_API_DRAWS, currentEngineLevel);
-      if (result) {
-        if (LAST_SYNCED_PERIOD !== top.issueNumber) {
-          LAST_SYNCED_PERIOD = top.issueNumber;
-          console.log(`%c[👑 JASH VIP] 🎯 Synced Next Issue #${result.nextPeriod}: ${result.prediction} (${result.patternLabel}) [Guard Level: L${currentEngineLevel}]`, 'background:#00f5a0;color:#000;font-weight:900;padding:4px 8px;border-radius:4px;');
-        }
-        CURRENT_SIGNAL_PREDICTION = result;
-        CURRENT_SIGNAL_PREDICTION.guardLevel = currentEngineLevel;
-      }
-    } catch (err) {
-      console.warn('[👑 JASH VIP] updateMasterSignal error:', err);
+  // ── 6. ANSH X VIP PREDICTION ENGINE (STREAK / ZIGZAG / PAIR / MAJ-6 + L2 FLIP) ──
+  /**
+   * Mirrors 5_6073452384997090339.html (ANSH X VIP) pickHotDigit:
+   * Scores matching side digits over the last 10 draws (+2 weight in top 4, +1 older), tie-broken deterministically by seed.
+   */
+  function pickHotDigit(history, isBig, seed) {
+    const pool = isBig ? [5, 6, 7, 8, 9] : [0, 1, 2, 3, 4];
+    const score = new Map(pool.map(d => [d, 0]));
+    history.forEach((n, idx) => {
+      if (score.has(n)) score.set(n, score.get(n) + (idx < 4 ? 2 : 1));
+    });
+    let best = pool[(seed + (history[0] || 0)) % 5];
+    let bestScore = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const d = pool[(seed + i) % 5];
+      const s = score.get(d);
+      if (s > bestScore) { bestScore = s; best = d; }
     }
+    return best;
+  }
+
+  /**
+   * Mirrors 5_6073452384997090339.html computeHonestPrediction(issue, list, lossStreak):
+   * - runLen >= 3: follow streak 3..5, cut at 6+
+   * - alternating last 3 (zigzag): flip latest side
+   * - else: follow runLen === 2 pair, otherwise last-6 BIG majority (>=3), flipped if lossStreak >= 2
+   */
+  function computeAnshPrediction(issue, list, lossStreak) {
+    const seed = parseInt(String(issue || '').slice(-3), 10) || 0;
+    const nums = (list || []).slice(0, 10).map(x => parseInt(x.number, 10)).filter(n => !isNaN(n));
+    const flip = s => (s === 'BIG' ? 'SMALL' : 'BIG');
+
+    if (!nums.length) {
+      const signal = (seed % 2 === 0) ? 'BIG' : 'SMALL';
+      return { signal, num: pickHotDigit([], signal === 'BIG', seed), mode: 'SEED', confidence: 60 };
+    }
+
+    const sides = nums.map(n => n >= 5 ? 'BIG' : 'SMALL');
+    let runLen = 1;
+    for (let i = 1; i < sides.length && sides[i] === sides[0]; i++) runLen++;
+
+    let signal;
+    let mode;
+    let confidence;
+    if (runLen >= 3) {
+      signal = runLen >= 6 ? flip(sides[0]) : sides[0];
+      mode = runLen >= 6 ? `STREAK-${runLen} CUT` : `STREAK-${runLen}`;
+      confidence = runLen >= 6 ? 74 : 78;
+    } else if (sides.length >= 3 && sides[0] !== sides[1] && sides[1] !== sides[2]) {
+      signal = flip(sides[0]);
+      mode = 'ZIGZAG';
+      confidence = 76;
+    } else {
+      if (runLen === 2) {
+        signal = sides[0];
+        mode = lossStreak >= 2 ? 'PAIR L2-FLIP' : 'PAIR-2';
+        confidence = 72;
+      } else {
+        const big6 = sides.slice(0, 6).filter(s => s === 'BIG').length;
+        signal = big6 >= 3 ? 'BIG' : 'SMALL';
+        mode = lossStreak >= 2 ? `MAJ6(${big6}B) L2-FLIP` : `MAJ6(${big6}B)`;
+        confidence = 68;
+      }
+      if (lossStreak >= 2) signal = flip(signal);
+    }
+
+    return {
+      signal,
+      num: pickHotDigit(nums, signal === 'BIG', seed),
+      mode,
+      confidence
+    };
+  }
+
+  // Continuous chronological strategy loss counter across settled history
+  // Tracks overall consecutive strategy lossStreak (fed into computeAnshPrediction)
+  // AND postCooldownLossStreak (losses strictly AFTER cooldownArmedPeriod for 3+ loss override)
+  function analyzeContinuousHistory(rawList, sincePeriod) {
+    const src = (rawList && rawList.length) ? rawList : LOTTERY_HISTORY;
+    if (!src || src.length < 2) {
+      return {
+        lossStreak: 0,
+        postCooldownLossStreak: 0,
+        latestSettledIssue: src && src[0] ? String(src[0].issueNumber || src[0].period || '') : null
+      };
+    }
+    const winList = src.slice(0, 60); // sorted newest -> oldest
+    const minPrior = winList.length >= 20 ? 10 : Math.min(5, Math.max(1, winList.length - 2));
+    const startIdx = Math.max(0, winList.length - 1 - minPrior);
+    let sinceBig = null;
+    try {
+      if (sincePeriod && /^\d+$/.test(String(sincePeriod))) sinceBig = BigInt(String(sincePeriod));
+    } catch (e) { }
+
+    let simLossStreak = 0;
+    let postCooldownLossStreak = 0;
+    for (let i = startIdx; i >= 0; i--) {
+      const target = winList[i];
+      const priorList = winList.slice(i + 1, i + 11);
+      const actualNum = parseInt(target.number, 10);
+      if (isNaN(actualNum) || !priorList.length) continue;
+      const actualSize = actualNum >= 5 ? 'BIG' : 'SMALL';
+      const targetIssue = String(target.issueNumber || target.period || '');
+      const priorIssue = String(priorList[0].issueNumber || priorList[0].period || '');
+      const pred = computeAnshPrediction(priorIssue, priorList, simLossStreak);
+      const isWin = (pred.signal === actualSize);
+
+      if (isWin) {
+        simLossStreak = 0;
+      } else {
+        simLossStreak++;
+      }
+
+      if (sinceBig !== null && /^\d+$/.test(targetIssue)) {
+        try {
+          if (BigInt(targetIssue) > sinceBig) {
+            postCooldownLossStreak = isWin ? 0 : (postCooldownLossStreak + 1);
+          } else {
+            postCooldownLossStreak = 0;
+          }
+        } catch (e) { }
+      } else {
+        postCooldownLossStreak = simLossStreak;
+      }
+    }
+    return {
+      lossStreak: simLossStreak,
+      postCooldownLossStreak,
+      latestSettledIssue: String(winList[0].issueNumber || winList[0].period || '')
+    };
   }
 
   function computePrediction() {
-    if (!CURRENT_SIGNAL_PREDICTION) {
-      updateMasterSignal();
-    }
-    if (!CURRENT_SIGNAL_PREDICTION) {
+    const list = (CURRENT_API_DRAWS && CURRENT_API_DRAWS.length >= 3) ? CURRENT_API_DRAWS : LOTTERY_HISTORY;
+    if (!list || list.length < 3) {
       return {
         prediction: 'BIG',
-        patternLabel: '⏳ SYNCING SERVER DRAW...',
-        confidence: 82,
-        guardLevel: 1,
-        models: { l1: '--', l2: '--', l3: '--', l4: '--', l5: '--', l6: '--', titan: '--', radhe: '--', suresh: '--', markov: '--', painPro: '--', nexaVote: 'BALANCED' },
+        oppNums: [5],
+        patternLabel: 'ANSH VIP: SYNCING DRAWS...',
+        confidence: 50,
+        histLossStreak: 0,
+        postCooldownLossStreak: 0,
         noData: true
       };
     }
-    return CURRENT_SIGNAL_PREDICTION;
+
+    const histStats = analyzeContinuousHistory(
+      LOTTERY_HISTORY.length >= list.length ? LOTTERY_HISTORY : list,
+      nextAllowedPeriod ? cooldownArmedPeriod : null
+    );
+    const latestIssue = String(list[0].issueNumber || list[0].period || currentPeriod || '');
+    const res = computeAnshPrediction(latestIssue, list, histStats.lossStreak);
+
+    return {
+      prediction: res.signal,
+      oppNums: [res.num],
+      targetNum: res.num,
+      selectedEngine: 'ANSH_VIP',
+      regime: res.mode,
+      histLossStreak: histStats.lossStreak,
+      postCooldownLossStreak: histStats.postCooldownLossStreak,
+      patternLabel: `ANSH VIP [${res.mode}] (#${res.num} · L${histStats.lossStreak})`,
+      confidence: res.confidence,
+      noData: false
+    };
   }
 
   // ── 7. BULLETPROOF BET SETTLEMENT & ORPHAN SAFEGUARD ──────
   function checkAllPendingBets() {
     if (!RECORDED_BETS || RECORDED_BETS.length === 0) return;
 
-    for (const bet of RECORDED_BETS) {
+    // Settle chronologically oldest-first so Martingale advances/resets in true round order
+    for (const bet of [...RECORDED_BETS].reverse()) {
       if (!bet.isPending) continue;
 
       const pKey = String(bet.period).trim();
-      let draw = DRAW_HISTORY_MAP.get(pKey);
 
+      // 🛑 CRITICAL SAFETY GUARD:
+      // Never settle the CURRENT or future rounds while they are still active or counting down!
+      if (currentPeriod) {
+        try {
+          const curP = BigInt(currentPeriod);
+          const betP = BigInt(pKey);
+          if (curP <= betP) {
+            // Round is currently active / counting down! The draw hasn't happened yet!
+            continue;
+          }
+        } catch (e) { }
+      }
+
+      // 1. Check Live API Draw (Ground Truth)
+      let draw = DRAW_HISTORY_MAP.get(pKey);
       if (!draw) {
         const pTail = pKey.slice(-6);
         for (const [k, v] of DRAW_HISTORY_MAP.entries()) {
@@ -856,349 +644,777 @@
       if (draw && draw.number != null && !isNaN(parseInt(draw.number, 10))) {
         const actualNum = parseInt(draw.number, 10);
         const actualSize = actualNum >= 5 ? 'BIG' : 'SMALL';
-        resolveBet(bet, draw.period || pKey, actualSize, actualNum);
+        const won = (bet.prediction === actualSize);
+        resolveBet(bet, draw.period || pKey, won, actualSize, actualNum);
         continue;
       }
 
-      // ORPHAN BET WATCHDOG (Prevents Martingale Freezing):
-      // If the game has progressed 2 or more periods past the bet period, the bet has finished.
+      // 2. Check My History specifically for this past period
+      const myHistRes = checkMyHistoryDirectOutcome(pKey);
+      if (myHistRes) {
+        resolveBet(bet, pKey, myHistRes.won, myHistRes.outcomeSize, myHistRes.number);
+        continue;
+      }
+
+      // 3. Orphan Safeguard: If round is 3+ periods old and missing from feeds
       if (currentPeriod && bet.period) {
         try {
           const curP = BigInt(currentPeriod);
           const betP = BigInt(bet.period);
-          if (curP >= betP + 2n) {
-            const domResult = findDomResultForPeriod(pKey);
-            if (domResult) {
-              resolveBet(bet, pKey, domResult.size, domResult.number);
-              continue;
-            }
-
-            // If 3 full rounds have elapsed and still missing from feeds, settle conservatively
-            if (curP >= betP + 3n) {
-              console.warn(`[JASH VIP] ⚠️ Orphan bet detected on #${pKey}. Resolving to advance Martingale safely...`);
-              resolveBet(bet, pKey, 'UNKNOWN', null, true /* isOrphanLoss */);
-            }
+          if (curP >= betP + 3n) {
+            console.warn(`[JASH VIP] ⚠️ Orphan bet #${pKey} missing from feeds. Marking loss to continue safely.`);
+            resolveBet(bet, pKey, false, 'UNKNOWN', null, true);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     }
   }
 
-  function findDomResultForPeriod(targetPeriod) {
+  function checkMyHistoryDirectOutcome(targetPeriod) {
     try {
-      const rows = Array.from(document.querySelectorAll('.record-list .van-row, tr, [class*="record-item"], .game-record .item, .history-item'));
+      // Look strictly for individual order cards or rows, never generic page wrappers!
+      const rows = Array.from(document.querySelectorAll('.my-history .van-row, [class*="my-history"] .van-col, [class*="myHistory"] tr, .record-list tr')).filter(e => e.offsetHeight > 20 && e.offsetHeight < 250);
       for (const r of rows) {
         if (r.closest('#jash-hud')) continue;
         const txt = (r.textContent || '').trim();
         if (txt.includes(targetPeriod) || txt.includes(targetPeriod.slice(-6))) {
-          const m = txt.match(/\b([0-9])\b/);
-          if (m) {
-            const num = parseInt(m[1], 10);
-            return { number: num, size: num >= 5 ? 'BIG' : 'SMALL' };
-          }
+          // Must have explicit Win or Lose button on that order card
+          const hasWin = /\b(win)\b/i.test(txt) && !/\b(wingo)\b/i.test(txt) && txt.includes('+₹');
+          const hasLose = (/\b(lose|lost)\b/i.test(txt) || txt.includes('-₹')) && !txt.includes('+₹');
+
+          if (hasWin) return { won: true, outcomeSize: null, number: null };
+          if (hasLose) return { won: false, outcomeSize: null, number: null };
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     return null;
   }
 
-  function resolveBet(bet, period, outcomeSize, actualNum, isOrphanLoss = false) {
+  function isTakeProfitReached() {
+    if (!TP_ENABLED || !TP_TARGET || TP_TARGET <= 0) return false;
+    return TP_UNIT === 'PROFIT' ? (tpSessionProfit >= TP_TARGET) : (tpSessionWins >= TP_TARGET);
+  }
+
+  function checkTakeProfitStop() {
+    if (!isTakeProfitReached()) return false;
+    running = false;
+    tpTriggered = true;
+    isBettingInProgress = false;
+    nextAllowedPeriod = null;
+    cooldownSkipCount = 0;
+    const summary = TP_UNIT === 'PROFIT'
+      ? `+₹${tpSessionProfit.toFixed(2)} / ₹${TP_TARGET}`
+      : `${tpSessionWins}/${TP_TARGET} WINS`;
+    bettingStatusText = `🎯 TAKE PROFIT HIT! STOPPED (${summary})`;
+    console.log(`%c[👑 JASH VIP] ${bettingStatusText}`, 'background:linear-gradient(90deg,#f59e0b,#10b981);color:#000;font-weight:900;padding:6px 12px;border-radius:4px;');
+    persistAll();
+    updateHud();
+    return true;
+  }
+
+  function resolveBet(bet, period, won, outcomeSize, actualNum, isOrphanLoss = false) {
     if (!bet.isPending) return;
     RESOLVED_PERIODS.add(period);
     RESOLVED_PERIODS.add(String(bet.period));
     bet.isPending = false;
-    bet.actualSize = outcomeSize;
+    bet.won = won ? 'WIN 🏆' : 'LOSS ❌';
+    if (outcomeSize) bet.actualSize = outcomeSize;
     if (actualNum != null) bet.actualNumber = actualNum;
 
-    const won = !isOrphanLoss && (bet.prediction === outcomeSize);
-    bet.won = won;
-
+    const betStake = Math.max(1, Number(bet.stake) || BASE_MAIN_BET);
     if (won) {
       wins++;
+      tpSessionWins++;
+      tpSessionProfit = Number((tpSessionProfit + betStake * 0.96).toFixed(2));
       LOSS_STREAK = 0;
       martingaleStep = 0;
-      currentEngineLevel = 1;
-      currentEngineLevel = 1;
-      currentBet = getStakeForStep(BASE_BET, 0);
-      console.log(`%c🏆 JASH VIP WIN on #${period}! Result=${actualNum} (${outcomeSize}). Reset to Base (₹${BASE_BET})`, 'background:#10b981;color:#fff;font-weight:900;padding:6px;border-radius:4px');
+      activeWinStreak++;
+      console.log(`%c[👑 JASH VIP] 🎉 BET WON #${period} | Outcome: ${outcomeSize || 'WIN'} | Win Streak: ${activeWinStreak} · Continue Next Round at Step 0 (₹${getStakeForStep(0)})`, 'background:#00f5a0;color:#000;font-weight:900;padding:4px 8px;');
     } else {
       losses++;
+      tpSessionProfit = Number((tpSessionProfit - betStake).toFixed(2));
       LOSS_STREAK++;
       martingaleStep++;
-      currentEngineLevel++;
-      if (currentEngineLevel > 3) currentEngineLevel = 1;
-
-      currentBet = getStakeForStep(BASE_BET, martingaleStep);
-      console.log(`%c💀 JASH VIP LOSS on #${period}! Result=${actualNum} (${outcomeSize}). Streak=${LOSS_STREAK} Next=₹${currentBet} (L${martingaleStep + 1} UNLIMITED)`, 'background:#ef4444;color:#fff;font-weight:900;padding:6px;border-radius:4px');
+      activeWinStreak = 0;
+      const lossPeriodStr = String(bet.period || period || '').replace(/\D/g, '');
+      if (lossPeriodStr && !isTakeProfitReached()) {
+        const chosenSkip = Math.floor(Math.random() * 15) + 1; // Normal 1 to 15 skipped rounds
+        cooldownSkipCount = chosenSkip;
+        cooldownArmedPeriod = lossPeriodStr;
+        try {
+          nextAllowedPeriod = BigInt(lossPeriodStr) + BigInt(chosenSkip) + 1n;
+          bettingStatusText = `💔 LOSS #${lossPeriodStr.slice(-4)} · RNG WAIT ${chosenSkip} RND${chosenSkip > 1 ? 'S' : ''}`;
+          console.log(`%c[👑 JASH VIP] 🎲 LOSS ON #${lossPeriodStr} | Step ${martingaleStep} (₹${getStakeForStep(martingaleStep)}) -> Arming 1-15 RNG wait: ${chosenSkip} skipped rounds (next play at #${nextAllowedPeriod})`,
+            'background:#8b5cf6;color:#fff;font-weight:900;padding:5px 10px;border-radius:4px;');
+        } catch (e) {
+          nextAllowedPeriod = null;
+          cooldownArmedPeriod = null;
+          cooldownSkipCount = 0;
+        }
+      } else {
+        console.log(`%c[👑 JASH VIP] 💔 BET LOST #${period} | Outcome: ${outcomeSize || 'LOSS'} | Advancing to Step ${martingaleStep} (₹${getStakeForStep(martingaleStep)})`, 'background:#ef4444;color:#fff;font-weight:900;padding:4px 8px;');
+      }
     }
 
-    pendingBet = null;
-    persistAll();
-    updateHud();
+    // ── Push to live dashboard (fire & forget) ───────────────────────────────
+    try {
+      fetch('https://jashvip.vercel.app/api/live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          period:       period,
+          mode:         GAME_MODE || '30s',
+          prediction:   bet.prediction || '?',
+          stake:        bet.stake || BASE_MAIN_BET,
+          status:       won ? 'WIN' : 'LOSS',
+          actualNumber: actualNum,
+          actualSize:   outcomeSize || null,
+          isExact:      !!(won && actualNum != null && actualNum === bet.targetNum),
+          confidence:   null
+        })
+      }).catch(function(){});
+    } catch (e) {}
+    // ─────────────────────────────────────────────────────────────────────────
+
+    if (!(running && checkTakeProfitStop())) {
+      persistAll();
+      updateHud();
+    }
   }
 
-  // ── 8. SYNTHETIC TOUCH & POINTER CLICK SYSTEM ─────────────
-  function triggerFullClick(el) {
+  // ── 8. BULLETPROOF SYNTHETIC TOUCH & POINTER CLICK SYSTEM ──
+  function sleep(ms) {
+    return new Promise(r => setTimeout(r, ms));
+  }
+
+  function isElVisible(el) {
+    if (!el) return false;
+    try {
+      const st = window.getComputedStyle ? window.getComputedStyle(el) : el.style;
+      if (st) {
+        if (st.display === 'none' || st.visibility === 'hidden') return false;
+        if (st.opacity !== '' && parseFloat(st.opacity) <= 0.02) return false;
+      }
+      if (typeof el.getBoundingClientRect === 'function') {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 && r.height <= 1) return false;
+      }
+      return true;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function isBetSlipPopup(el) {
+    if (!el || el.closest('#jash-hud') || !isElVisible(el)) return false;
+    const h = el.getBoundingClientRect ? el.getBoundingClientRect().height : el.offsetHeight;
+    if (h <= 50 && el.offsetHeight <= 50) return false;
+    const cls = ((el.className || '') + ' ' + (el.id || '')).toString();
+    if (/toast|notify|support|service|chat|booster|float|keyboard/i.test(cls)) return false;
+    return true;
+  }
+
+  function findVisibleBetPopup() {
+    const selectors = '.van-popup, .popup, [class*="popup" i], [class*="dialog" i], [class*="modal" i], [role="dialog"], uni-popup, [class*="presale" i], [class*="Betting__Popup" i]';
+    const matches = Array.from(document.querySelectorAll(selectors)).filter(isBetSlipPopup);
+    if (matches.length === 0) return null;
+    const betSlip = matches.find(p => {
+      if (p.querySelector('input, .van-stepper, [class*="stepper" i]')) return true;
+      const t = (p.textContent || '');
+      return /(Total\s*amount|Balance|Quantity|Pre-sale|Presale|Confirm|Select\s+(Big|Small))/i.test(t);
+    });
+    return betSlip || matches[0];
+  }
+
+  async function dismissPopups() {
+    try {
+      // 0. Auto-dismiss only ACTUALLY VISIBLE info dialogs (Pre-sale rules, How to play, wingo info)
+      const dialogCloseBtns = Array.from(document.querySelectorAll('button, div, span')).filter(e => {
+        if (e.closest('#jash-hud')) return false;
+        if (!isElVisible(e)) return false;
+        const t = (e.textContent || '').trim().toLowerCase();
+        return (t === 'close' || t === 'i know' || t === 'cancel' || t === '✕' || t === '×') && e.offsetWidth > 20;
+      });
+      for (const b of dialogCloseBtns) {
+        const dlg = b.closest('.van-dialog, [class*="dialog"], [class*="modal"], [class*="rule"], [class*="wingo30s"]');
+        if (dlg && isElVisible(dlg)) {
+          dispatchClick(b);
+          await sleep(60);
+        }
+      }
+
+      // 1. Visible popups cancel buttons
+      const popups = document.querySelectorAll('.van-popup, .popup, [class*="popup"]');
+      for (const p of popups) {
+        if (p.closest('#jash-hud')) continue;
+        if (!isElVisible(p)) continue;
+        const cancelBtn = Array.from(p.querySelectorAll('button, div, span, [class*="cancel"], [class*="close"]')).find(b => {
+          if (!isElVisible(b)) return false;
+          const t = (b.textContent || '').trim().toLowerCase();
+          return t === 'cancel' || t === 'close' || t === '✕' || t === '×';
+        });
+        if (cancelBtn) {
+          dispatchClick(cancelBtn);
+          await sleep(50);
+        }
+      }
+
+      // 2. Visible overlays
+      const overlays = document.querySelectorAll('.van-overlay');
+      for (const o of overlays) {
+        if (isElVisible(o) && o.offsetHeight > 40) {
+          dispatchClick(o);
+          await sleep(40);
+        }
+      }
+    } catch (e) { }
+  }
+
+  function dispatchClick(el) {
     if (!el) return;
     try {
-      el.scrollIntoView({ behavior: 'instant', block: 'center' });
-      const rect = el.getBoundingClientRect();
-      const cx = (rect.left + rect.width / 2) || 100;
-      const cy = (rect.top + rect.height / 2) || 100;
-
-      try {
-        const touch = new Touch({
-          identifier: Date.now(),
-          target: el,
-          clientX: cx,
-          clientY: cy,
-          pageX: cx,
-          pageY: cy,
-          screenX: cx,
-          screenY: cy
-        });
-        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch], changedTouches: [touch] }));
-        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [touch] }));
-      } catch (te) {}
-
-      try {
-        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, isPrimary: true }));
-        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, isPrimary: true }));
-      } catch (pe) {}
-
-      try {
-        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
-      } catch (me) {}
-
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } catch (e) { }
+    try {
       if (typeof el.click === 'function') {
         el.click();
+      } else {
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
       }
-    } catch (e) {}
+    } catch (e) { }
   }
 
-  // ── 9. REAL TOTAL VERIFIER & FAST STEPPER QUANTITY ENGINE ──────
-  function getDisplayedTotalAmount(popup) {
-    const text = popup.innerText || popup.textContent || '';
-    const m = text.match(/Total\s*amount\s*[^\d]*(\d+(\.\d+)?)/i);
-    if (m) return parseFloat(m[1]);
+  function dispatchFullPointerClick(el) {
+    if (!el) return;
+    try {
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    } catch (e) { }
+    let cx = 0, cy = 0;
+    try {
+      const r = el.getBoundingClientRect();
+      cx = r.left + r.width / 2;
+      cy = r.top + r.height / 2;
+    } catch (e) { }
+    try {
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, isPrimary: true }));
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, isPrimary: true }));
+      }
+    } catch (e) { }
+    try {
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+      el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy }));
+    } catch (e) { }
+  }
+
+  function dispatchTouchTap(el) {
+    if (!el || typeof Touch === 'undefined' || typeof TouchEvent === 'undefined') return;
+    try {
+      const r = el.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const touch = new Touch({ identifier: Date.now() % 100000, target: el, clientX: cx, clientY: cy, pageX: cx, pageY: cy, screenX: cx, screenY: cy });
+      el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch], changedTouches: [touch] }));
+      el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [touch] }));
+    } catch (e) { }
+  }
+
+  // ── 9. PRECISE FAILSAFE LOCATORS (BIG/SMALL & NUMBERS 0-9) ──
+  function findNumberButton(targetNum) {
+    const num = parseInt(targetNum, 10);
+    if (isNaN(num) || num < 0 || num > 9) return null;
+    const numStr = String(num);
+
+    const allEls = Array.from(document.querySelectorAll('*'));
+
+    // 1. Locate Boundaries: Green button (top of balls) and Big/Small/Random (bottom of balls)
+    const green = allEls.find(e => /^(green|绿)$/i.test((e.innerText || e.textContent || '').trim()) && !e.closest('#jash-hud'));
+    const big = allEls.find(e => /^(big|大)$/i.test((e.innerText || e.textContent || '').trim()) && !e.closest('#jash-hud') && e.offsetWidth > 40);
+    const random = allEls.find(e => /^(random|随机)$/i.test((e.innerText || e.textContent || '').trim()) && !e.closest('#jash-hud'));
+
+    const minTop = green ? (green.getBoundingClientRect().top - 5) : 150;
+    const maxTop = big ? (big.getBoundingClientRect().bottom + 5) : (random ? (random.getBoundingClientRect().bottom + 60) : 550);
+
+    const candidates = allEls.filter(e => {
+      if (e.closest('#jash-hud')) return false;
+      if (e.closest('.van-popup, .popup, .van-overlay, .van-dialog, [class*="popup"], [class*="dialog"], [class*="rule"]')) return false;
+      if (e.closest('.van-tabs__nav, .van-tabs__wrap, [role="tablist"], [role="tab"], [class*="tab-bar" i], [class*="tabBar" i], .history, [class*="history" i], [class*="record" i], table, .my-history, [class*="GameRecord" i]')) return false;
+      if (e.closest('.header, [class*="time"], [class*="clock"], [class*="countdown"]')) return false;
+
+      // 🛑 CRITICAL: KILL FLOATING WIDGETS & BADGES ON RIGHT EDGE (Energy Booster, Dragon, Support)
+      const r = e.getBoundingClientRect();
+      if (r.right > window.innerWidth - 45) return false;
+
+      const cls = ((e.className || '') + ' ' + (e.parentNode?.className || '')).toString();
+      if (/booster|suspend|floating|float|badge|activity|service|support/i.test(cls)) return false;
+
+      // Strict vertical boundary between Green and Big
+      if (r.top < minTop || r.bottom > maxTop) return false;
+
+      return true;
+    });
+
+    // Strategy 1: Data attributes (data-num, data-number, data-bet, data-value)
+    let btn = candidates.find(e => {
+      const d = e.getAttribute('data-num') || e.getAttribute('data-number') || e.getAttribute('data-value') || e.getAttribute('data-bet');
+      return d === numStr;
+    });
+    if (btn) return btn.closest('button, [role="button"], .van-col, [class*="item"], [class*="ball"], uni-view') || btn;
+
+    // Strategy 2: Images with matching number (e.g. 0.png, 0-xxx.png, ball_0.png)
+    const imgRegex = new RegExp(`(^|/|_|ball|num)0?${numStr}\\.(png|jpg|webp|svg)($|\\?)`, 'i');
+    const matchingImg = candidates.find(e => {
+      if (e.tagName === 'IMG' || e.tagName === 'UNI-IMAGE') {
+        const src = e.getAttribute('src') || e.src || '';
+        const alt = e.getAttribute('alt') || '';
+        return imgRegex.test(src) || alt === numStr;
+      }
+      return false;
+    });
+    if (matchingImg) {
+      return matchingImg.closest('button, [role="button"], .van-col, [class*="item"], [class*="ball"], uni-view') || matchingImg;
+    }
+
+    // Strategy 3: Class names containing ball-X, num-X
+    const clsRegex = new RegExp(`\\b(ball|num|digit)[_-]?${numStr}\\b`, 'i');
+    btn = candidates.find(e => typeof e.className === 'string' && clsRegex.test(e.className) && e.offsetWidth > 15);
+    if (btn) return btn.closest('button, [role="button"], .van-col, [class*="item"], [class*="ball"], uni-view') || btn;
+
+    // Strategy 4: Ball element text match (width & height between 18px and 95px)
+    const textMatches = candidates.filter(el => {
+      if (el.offsetWidth < 18 || el.offsetWidth > 95 || el.offsetHeight < 18 || el.offsetHeight > 95) return false;
+      const txt = (el.innerText || el.textContent || '').trim();
+      return txt === numStr;
+    });
+
+    if (textMatches.length > 0) {
+      // Row 1 (0..4) is higher up (smaller top); Row 2 (5..9) is lower down (larger top)
+      if (num <= 4) {
+        textMatches.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      } else {
+        textMatches.sort((a, b) => b.getBoundingClientRect().top - a.getBoundingClientRect().top);
+      }
+      const chosen = textMatches[0];
+      return chosen.closest('button, [role="button"], .van-col, [class*="item"], [class*="ball"], uni-view') || chosen;
+    }
+
     return null;
   }
 
-  async function setModalQuantity(popup, targetAmount) {
-    const plusBtn = popup.querySelector('.van-stepper__plus, button.plus, .plus, [class*="plus"]');
-    const minusBtn = popup.querySelector('.van-stepper__minus, button.minus, .minus, [class*="minus"]');
-    const inp = popup.querySelector('.van-stepper__input, input[type="tel"], input[type="number"], input');
+  function getSizeButtonCandidates() {
+    return Array.from(document.querySelectorAll('div, button, span, p, a, li, label, uni-button, uni-view')).filter(e => {
+      if (e.closest('#jash-hud')) return false;
+      if (e.closest('.van-popup, .popup, .van-overlay, .van-dialog, [class*="popup" i], [class*="dialog" i], [class*="modal" i], [class*="rule" i]')) return false;
+      if (e.closest('.van-tabs__nav, .van-tabs__wrap, [role="tablist"], [role="tab"], [class*="tab-bar" i], [class*="tabBar" i], .history, [class*="history" i], [class*="record" i], table, .my-history, [class*="GameRecord" i]')) return false;
+      if (!isElVisible(e)) return false;
 
-    // Method A: Native property setter + events for Vue/Vant reactive v-model
+      const r = e.getBoundingClientRect ? e.getBoundingClientRect() : { width: e.offsetWidth, height: e.offsetHeight };
+      const w = r.width || e.offsetWidth || 0;
+      const h = r.height || e.offsetHeight || 0;
+      return w >= 16 && h >= 14 && w <= 650 && h <= 160;
+    });
+  }
+
+  function promoteSizeTile(el) {
+    if (!el) return null;
+    const parentTile = el.closest('button, [role="button"], uni-button, uni-view, .van-button, [class*="foot" i], [class*="big" i], [class*="small" i], [class*="btn" i], [class*="item" i]');
+    if (parentTile && !parentTile.closest('#jash-hud')) {
+      const pr = parentTile.getBoundingClientRect ? parentTile.getBoundingClientRect() : { width: parentTile.offsetWidth, height: parentTile.offsetHeight };
+      const pw = pr.width || parentTile.offsetWidth || 0;
+      const ph = pr.height || parentTile.offsetHeight || 0;
+      if (pw >= 16 && pw <= 650 && ph >= 14 && ph <= 160) return parentTile;
+    }
+    const w = el.offsetWidth || (el.getBoundingClientRect ? el.getBoundingClientRect().width : 0);
+    if (w < 40 && el.parentElement && !el.parentElement.closest('#jash-hud')) {
+      const pr = el.parentElement.getBoundingClientRect ? el.parentElement.getBoundingClientRect() : { width: el.parentElement.offsetWidth, height: el.parentElement.offsetHeight };
+      const pw = pr.width || el.parentElement.offsetWidth || 999;
+      const ph = pr.height || el.parentElement.offsetHeight || 999;
+      if (pw >= 40 && pw <= 650 && ph >= 20 && ph <= 160) return el.parentElement;
+    }
+    return el;
+  }
+
+  function pickBestSizeTile(matches, oppositeMatches) {
+    if (!matches || matches.length === 0) return null;
+    const seen = new Set();
+    const tiles = [];
+    for (const m of matches) {
+      const tile = promoteSizeTile(m);
+      if (tile && !seen.has(tile)) {
+        seen.add(tile);
+        tiles.push(tile);
+      }
+    }
+    const oppRects = (oppositeMatches || []).map(o => {
+      const t = promoteSizeTile(o) || o;
+      return t.getBoundingClientRect ? t.getBoundingClientRect() : { top: 0, width: t.offsetWidth || 0, height: t.offsetHeight || 0 };
+    });
+    const scoreTile = (el) => {
+      const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { top: 0, width: el.offsetWidth || 0, height: el.offsetHeight || 0 };
+      const w = r.width || el.offsetWidth || 0;
+      const h = r.height || el.offsetHeight || 0;
+      const cls = (typeof el.className === 'string' ? el.className : '');
+      let s = Math.min(w * h, 40000) / 500;
+      if (w >= 55 && h >= 24) s += 40;
+      if (/^(BUTTON|UNI-BUTTON)$/i.test(el.tagName) || el.getAttribute('role') === 'button' || /(foot-b|foot-s|bet-big|bet-small|btn-big|btn-small)/i.test(cls)) s += 30;
+      if (oppRects.some(or => (or.width >= 45 || w >= 45) && Math.abs((or.top || 0) - (r.top || 0)) <= 45)) s += 100;
+      return s;
+    };
+    tiles.sort((a, b) => scoreTile(b) - scoreTile(a));
+    return tiles[0] || null;
+  }
+
+  function findSizeButton(targetSize) {
+    const target = targetSize.trim().toUpperCase();
+    const isBig = target === 'BIG';
+    const candidates = getSizeButtonCandidates();
+
+    const exactRe = isBig ? /^(big|大)$/i : /^(small|小)$/i;
+    const oppExactRe = isBig ? /^(small|小)$/i : /^(big|大)$/i;
+    const withOddsRe = isBig ? /^(big|大)(\s*[0-9.]+\s*x?)?$/i : /^(small|小)(\s*[0-9.]+\s*x?)?$/i;
+    const oppOddsRe = isBig ? /^(small|小)(\s*[0-9.]+\s*x?)?$/i : /^(big|大)(\s*[0-9.]+\s*x?)?$/i;
+
+    // Strategy 1: Exact label "Big" / "Small" paired horizontally with opposite side button
+    const exactMatches = candidates.filter(e => exactRe.test((e.innerText || e.textContent || '').trim()));
+    const oppExact = candidates.filter(e => oppExactRe.test((e.innerText || e.textContent || '').trim()));
+    if (exactMatches.length > 0) {
+      return pickBestSizeTile(exactMatches, oppExact);
+    }
+
+    // Strategy 2: Label with odds badge like "Big 2X", "Big\n2X", "Small 1.96x"
+    const oddsMatches = candidates.filter(e => {
+      const t = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+      return t.length <= 18 && withOddsRe.test(t);
+    });
+    const oppOdds = candidates.filter(e => {
+      const t = (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+      return t.length <= 18 && oppOddsRe.test(t);
+    });
+    if (oddsMatches.length > 0) {
+      return pickBestSizeTile(oddsMatches, oppOdds);
+    }
+
+    // Strategy 3: Attribute / CSS class match (covers Betting__C-foot-b / Betting__C-foot-s)
+    const clsRegex = isBig ? /(btn-big|bet-big|bet_big|foot-b|\bbig\b)/i : /(btn-small|bet-small|bet_small|foot-s|\bsmall\b)/i;
+    const attrMatches = candidates.filter(e => {
+      const db = (e.getAttribute('data-bet') || e.getAttribute('data-type') || e.getAttribute('data-value') || '').toUpperCase();
+      if (db === target) return true;
+      return typeof e.className === 'string' && clsRegex.test(e.className) && (e.offsetWidth >= 35 || (e.getBoundingClientRect && e.getBoundingClientRect().width >= 35));
+    });
+    if (attrMatches.length > 0) return pickBestSizeTile(attrMatches, []);
+
+    return null;
+  }
+
+  function verifyPopupSelection(popup, targetVal) {
+    if (!popup) return false;
+    const target = targetVal.toUpperCase();
+
+    // Look for the white header pill or element displaying "Select <Option>"
+    const allEls = Array.from(popup.querySelectorAll('div, span, b, p, h1, h2, h3, h4, uni-view')).filter(e => !e.closest('#jash-hud'));
+    for (const el of allEls) {
+      const t = (el.innerText || el.textContent || '').trim();
+      if (/^Select\s+Big$/i.test(t)) return target === 'BIG';
+      if (/^Select\s+Small$/i.test(t)) return target === 'SMALL';
+      if (new RegExp(`^Select\\s+${target}$`, 'i').test(t)) return true;
+      if (/^Select\s*$/i.test(t)) return false;
+    }
+
+    // Check active class on matching option
+    const activeEls = popup.querySelectorAll('.active, .selected, [class*="active" i], [class*="selected" i]');
+    for (const a of activeEls) {
+      const at = (a.innerText || a.textContent || '').trim().toUpperCase();
+      if (at === target) return true;
+    }
+
+    return false;
+  }
+
+  function findConfirmButton(popup) {
+    if (!popup) return null;
+    const allPopupEls = Array.from(popup.querySelectorAll('*')).filter(e => !e.closest('#jash-hud') && isElVisible(e));
+
+    // Priority 1: Elements containing "Total amount" (prefer footer submit button over static summary labels)
+    const totalEls = allPopupEls.filter(e => {
+      const t = (e.textContent || '').replace(/\s+/g, ' ').trim();
+      return /Total\s*amount/i.test(t) && !/Cancel/i.test(t) && t.length <= 45;
+    });
+    if (totalEls.length > 0) {
+      const isFooterBtn = (e) => e.tagName === 'BUTTON' || e.classList.contains('van-button') || e.getAttribute('role') === 'button'
+        || /(foot-s|submit|confirm|bet-btn|btn-bet)/i.test(typeof e.className === 'string' ? e.className : '');
+      const btnLike = totalEls.filter(isFooterBtn);
+      if (btnLike.length > 0) return btnLike[btnLike.length - 1];
+      const wideBottom = totalEls.filter(e => (e.getBoundingClientRect ? e.getBoundingClientRect().width : e.offsetWidth) >= 60);
+      if (wideBottom.length > 0) return wideBottom[wideBottom.length - 1];
+    }
+
+    // Priority 2: Explicit popup footer / Vant buttons
+    const classBtn = Array.from(popup.querySelectorAll('.Betting__Popup-foot-s, [class*="foot-s" i], .van-button--warning, .van-button--danger, .van-button--primary, button[class*="submit" i], button[class*="confirm" i], [class*="btn-confirm" i], [class*="btn-submit" i]')).find(isElVisible);
+    if (classBtn) return classBtn;
+
+    // Priority 3: Keyword match
+    const kwBtn = allPopupEls.find(e => {
+      const t = (e.textContent || '').trim();
+      return /^(Confirm|Submit|Order|Buy|Bet|Presale|Pre-sale|立即投注)$/i.test(t) && !/Cancel/i.test(t);
+    });
+    if (kwBtn) return kwBtn;
+
+    return totalEls.length > 0 ? totalEls[totalEls.length - 1] : null;
+  }
+
+  async function setModalQuantity(popup, targetAmount) {
+    const intAmount = Math.max(1, Math.round(Number(targetAmount)) || 1);
+
+    // 1. Ensure 1X Balance Chip is active
+    try {
+      const balanceChips = Array.from(popup.querySelectorAll('div, span, button, uni-view')).filter(e => {
+        const t = (e.textContent || '').trim();
+        return ['1', '10', '100', '1000'].includes(t) && e.children.length === 0 && e.offsetHeight > 15;
+      });
+      const chip1 = balanceChips.find(e => (e.textContent || '').trim() === '1');
+      if (chip1) {
+        dispatchClick(chip1);
+        await sleep(60);
+      }
+    } catch (e) { }
+
+    // 2. Set Stepper Input value
+    const inp = popup.querySelector('.van-stepper__input, input[type="tel"], input[type="number"], input');
     if (inp) {
       try {
         inp.focus();
+        inp.value = '';
         const proto = window.HTMLInputElement.prototype;
         const nativeSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-        if (nativeSetter) {
-          nativeSetter.call(inp, String(targetAmount));
-        } else {
-          inp.value = String(targetAmount);
-        }
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
-        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        if (nativeSetter) nativeSetter.call(inp, String(intAmount));
+        else inp.value = String(intAmount);
 
-        document.execCommand('selectAll', false, null);
-        document.execCommand('insertText', false, String(targetAmount));
         inp.dispatchEvent(new Event('input', { bubbles: true }));
         inp.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(50);
         inp.blur();
-      } catch (e) {}
-      await new Promise(r => setTimeout(r, (GAME_MODE === '30S') ? 35 : 60));
+      } catch (e) { }
+    }
+    await sleep(60);
+  }
+
+  // ── 10. BULLETPROOF BET EXECUTION (CALM 1S CADENCE) ──────────
+  async function executeSingleBet(type, targetVal, amount) {
+    lastConfirmAttempted = false;
+    if (!amount || amount < 1) return false;
+
+    // 0. Ensure no stray popup is open
+    await dismissPopups();
+    await sleep(250);
+
+    // 1. Locate Big or Small button
+    let targetBtn = (type === 'SIZE') ? findSizeButton(targetVal) : findNumberButton(targetVal);
+    if (!targetBtn) {
+      await sleep(300);
+      targetBtn = (type === 'SIZE') ? findSizeButton(targetVal) : findNumberButton(targetVal);
     }
 
-    // Method B: Physical stepper verification against rendered "Total amount"
-    let curTotal = getDisplayedTotalAmount(popup);
-    if (curTotal === targetAmount) {
-      return true;
+    if (!targetBtn) {
+      console.warn(`[👑 JASH VIP] ❌ Could not find ${type} button for [${targetVal}]!`);
+      return false;
     }
 
-    if (plusBtn) {
-      let attempts = 0;
-      const maxAttempts = Math.max(300, targetAmount + 25);
-      const stepDelay = (GAME_MODE === '30S') ? 8 : 12;
-      while (attempts < maxAttempts) {
-        curTotal = getDisplayedTotalAmount(popup);
-        if (curTotal !== null) {
-          if (curTotal === targetAmount) break;
-          if (curTotal < targetAmount) {
-            triggerFullClick(plusBtn);
-          } else if (curTotal > targetAmount && minusBtn) {
-            triggerFullClick(minusBtn);
-          }
-        } else {
-          let curVal = parseInt(inp ? inp.value : '1', 10) || 1;
-          if (curVal === targetAmount) break;
-          if (curVal < targetAmount) {
-            triggerFullClick(plusBtn);
-          } else if (curVal > targetAmount && minusBtn) {
-            triggerFullClick(minusBtn);
-          }
-        }
-        attempts++;
-        await new Promise(r => setTimeout(r, stepDelay));
+    // STEP 1: Click Big/Small button and poll for the visible bet popup modal (never double-clicks if popup opens)
+    console.log(`[👑 JASH VIP] 🎯 STEP 1: Clicking ${type} [${targetVal}] button...`, targetBtn);
+    dispatchClick(targetBtn);
+
+    let popup = null;
+    for (let i = 0; i < 6; i++) {
+      await sleep(140);
+      popup = findVisibleBetPopup();
+      if (popup) break;
+    }
+
+    if (!popup) {
+      const parentClickable = targetBtn.closest('button, [role="button"], uni-button, uni-view, .van-button, div') || targetBtn;
+      console.log(`[👑 JASH VIP] 🔄 Popup not visible yet, dispatching full pointer/mouse click on [${targetVal}] container...`);
+      dispatchFullPointerClick(parentClickable);
+      for (let i = 0; i < 6; i++) {
+        await sleep(140);
+        popup = findVisibleBetPopup();
+        if (popup) break;
+      }
+      if (!popup) {
+        dispatchTouchTap(parentClickable);
+        await sleep(300);
+        popup = findVisibleBetPopup();
       }
     }
 
-    await new Promise(r => setTimeout(r, (GAME_MODE === '30S') ? 25 : 50));
+    if (!popup) {
+      console.warn(`[👑 JASH VIP] ❌ Bet popup modal did not open!`);
+      return false;
+    }
+
+    // STEP 3: Select the amount (chip 1 + stepper/input to amount)
+    console.log(`[👑 JASH VIP] 💰 STEP 3: Selecting amount ₹${amount}...`);
+    await setModalQuantity(popup, amount);
+
+    // STEP 4: Wait 1 full second after setting amount
+    console.log(`[👑 JASH VIP] ⏳ STEP 4: Waiting 1 second before pressing Total amount / Bet...`);
+    await sleep(1000);
+
+    // Locate the Total amount / Bet button
+    const confirmBtn = findConfirmButton(popup);
+    if (!confirmBtn) {
+      console.warn(`[👑 JASH VIP] ❌ Total amount / Confirm button not found!`);
+      await dismissPopups();
+      return false;
+    }
+
+    // STEP 5: Press the Total amount or Bet button ONCE
+    lastConfirmAttempted = true;
+    console.log(`[👑 JASH VIP] 🚀 STEP 5: Pressing Total amount / Bet button!`, confirmBtn);
+    dispatchClick(confirmBtn);
+
+    // STEP 6: Wait 1 full second for submission to complete
+    await sleep(1000);
+
+    // Check if error toast appeared
+    const toast = document.querySelector('.van-toast, [class*="toast"], .van-notify');
+    if (toast && /invalid\s*parameter/i.test(toast.textContent || '')) {
+      console.error(`[👑 JASH VIP] ❌ Platform rejected with: "${toast.textContent.trim()}"`);
+      await dismissPopups();
+      return false;
+    }
+
+    await dismissPopups();
     return true;
   }
 
-  // ── 10. BULLETPROOF BIG / SMALL BET PLACEMENT ENGINE ───────
-  async function executeBet(size, amount) {
-    const target = size.trim().toUpperCase(); // "BIG" or "SMALL"
-    console.log(`%c[👑 JASH VIP] 🎯 PLACING BET: ${target} ₹${amount} (Streak: ${LOSS_STREAK}, Step: ${martingaleStep}) [${GAME_MODE}]`, 'background:linear-gradient(90deg,#00f5a0,#00d9ff);color:#000;font-weight:bold;padding:6px 14px;font-size:13px;border-radius:4px');
+  // 3-BET SEQUENTIAL ROUTINE: MAIN (BIG/SMALL) -> 3S -> OPP NUM 1 -> 3S -> OPP NUM 2
+  async function executeBetSequence(predObj, activePeriod, currentBucket) {
+    isBettingInProgress = true;
+    lastBetTime = Date.now();
 
-    // 0. Clean up any open popup or overlay
-    const openPopups = Array.from(document.querySelectorAll('.van-popup, .popup, [class*="popup"], [class*="dialog"]')).filter(e => !e.closest('#jash-hud') && e.offsetHeight > 40);
-    for (const pop of openPopups) {
-      const cancelBtn = Array.from(pop.querySelectorAll('button, div, span, p')).find(e => (e.textContent || '').trim().toLowerCase() === 'cancel');
-      if (cancelBtn) {
-        triggerFullClick(cancelBtn);
-        await new Promise(r => setTimeout(r, 80));
+    const stake = getStakeForStep(martingaleStep);
+    const targetPeriodStr = activePeriod || String(currentBucket);
+
+    lastBetPeriod = targetPeriodStr;
+    safeSet('JASH_LAST_BET_P', lastBetPeriod);
+
+    console.log(`%c[👑 JASH VIP TRIGGER] #${targetPeriodStr} | Step ${martingaleStep} | ${predObj.prediction} ₹${stake}`,
+      'background:#0b0c1e;color:#00ffff;font-size:13px;font-weight:bold;padding:4px 8px;border:1px solid #00ffff');
+
+    pendingBet = {
+      period: targetPeriodStr,
+      prediction: predObj.prediction,
+      stake: stake,
+      placedAt: Date.now()
+    };
+
+    try {
+      bettingStatusText = `BETTING ${predObj.prediction} (₹${stake})...`;
+      updateHud();
+
+      const ok = await executeSingleBet('SIZE', predObj.prediction, stake);
+
+      await sleep(200);
+      await dismissPopups();
+
+      if (ok) {
+        const rKey = activePeriod ? ('P_' + activePeriod) : ('B_' + currentBucket);
+        PLACED_PERIODS.add(rKey);
+        if (activePeriod) PLACED_PERIODS.add(activePeriod);
+        else LOCKED_TIME_BUCKETS.add(currentBucket);
+        FAILED_RETRY_MAP.delete(rKey);
+
+        // Continuous play until a placed bet settles as LOSS
+        cooldownSkipCount = 0;
+        cooldownArmedPeriod = null;
+        nextAllowedPeriod = null;
+        safeRemove('JASH_NEXT_ALLOWED_P');
+        safeRemove('JASH_SKIP_ROUNDS');
+        safeRemove('JASH_COOLDOWN_FROM');
+        bettingStatusText = `BET PLACED ✅ ${predObj.prediction} (₹${stake}) · PLAY UNTIL LOSS`;
+
+        // Upsert into RECORDED_BETS ONLY when bet was successfully placed on the platform!
+        const existingIdx = RECORDED_BETS.findIndex(b => String(b.period).trim() === targetPeriodStr.trim());
+        const newEntry = {
+          period: targetPeriodStr,
+          prediction: predObj.prediction,
+          stake: stake,
+          pattern: predObj.patternLabel || 'ANSH VIP',
+          won: null,
+          isPending: true,
+          time: new Date().toLocaleTimeString()
+        };
+        if (existingIdx !== -1) {
+          RECORDED_BETS[existingIdx] = newEntry;
+        } else {
+          RECORDED_BETS.unshift(newEntry);
+        }
+        persistAll();
+      } else {
+        const rKey = activePeriod ? ('P_' + activePeriod) : ('B_' + currentBucket);
+        const prevFail = FAILED_RETRY_MAP.get(rKey) || { count: 0 };
+        const nextCount = prevFail.count + 1;
+        FAILED_RETRY_MAP.set(rKey, { count: nextCount, lastFailAt: Date.now(), confirmAttempted: lastConfirmAttempted });
+        if (lastConfirmAttempted || nextCount >= 2) {
+          PLACED_PERIODS.add(rKey);
+          if (activePeriod) PLACED_PERIODS.add(activePeriod);
+          else LOCKED_TIME_BUCKETS.add(currentBucket);
+        } else {
+          lastBetPeriod = null;
+        }
+        bettingStatusText = lastConfirmAttempted
+          ? `BET UNCERTAIN ⚠️ ${predObj.prediction} [#${targetPeriodStr.slice(-4)}]`
+          : `BET FAILED ❌ ${predObj.prediction} [#${targetPeriodStr.slice(-4)}] (${nextCount < 2 ? 'RETRYING' : 'SKIP RND'})`;
+        pendingBet = null;
+        // Do NOT alter active streak or Martingale on a failed bet!
+        console.warn(`[👑 JASH VIP] ⚠️ Bet on #${targetPeriodStr} failed/aborted (attempt ${nextCount}, confirm=${lastConfirmAttempted}). Martingale held at Step ${martingaleStep + 1} (₹${stake}).`);
       }
+    } catch (err) {
+      console.error(`[👑 JASH VIP] Error in bet sequence:`, err);
+    } finally {
+      isBettingInProgress = false;
+      updateHud();
     }
-
-    // 1. Locate Big or Small button on main WinGo board (NEVER exclude .tab-content or .list!)
-    const allEls = Array.from(document.querySelectorAll('div, button, span, uni-view, uni-button, p')).filter(e => {
-      if (e.closest('#jash-hud')) return false;
-      if (e.closest('.van-popup, .popup')) return false;
-      if (e.closest('.history, [class*="history"], [class*="record"], table, .record-list, .my-history, [class*="GameRecord"]')) return false;
-      return e.offsetWidth > 25 && e.offsetHeight > 18;
-    });
-
-    const regexExact = target === 'BIG' ? /^(big|大)(\s*[12]\.?\d*x?)?$/i : /^(small|小)(\s*[12]\.?\d*x?)?$/i;
-
-    let targetBtn = allEls.find(e => {
-      const txt = (e.innerText || e.textContent || '').trim().replace(/\s+/g, ' ');
-      return regexExact.test(txt);
-    });
-
-    if (!targetBtn) {
-      const clsRegex = target === 'BIG' ? /\b(big|btn-big|bet-big|bet_big)\b/i : /\b(small|btn-small|bet-small|bet_small)\b/i;
-      targetBtn = allEls.find(e => {
-        const c = e.className || '';
-        return typeof c === 'string' && clsRegex.test(c);
-      });
-    }
-
-    if (!targetBtn) {
-      targetBtn = allEls.find(e => {
-        const txt = (e.innerText || e.textContent || '').trim();
-        return (target === 'BIG' ? /^big\b/i.test(txt) : /^small\b/i.test(txt)) && txt.length <= 15;
-      });
-    }
-
-    if (!targetBtn) {
-      console.warn(`[JASH VIP] ❌ Could not find ${target} button!`);
-      return false;
-    }
-
-    try { targetBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
-
-    triggerFullClick(targetBtn);
-    const parentClickable = targetBtn.closest('button, [role="button"], uni-button, .van-button');
-    if (parentClickable && parentClickable !== targetBtn) {
-      triggerFullClick(parentClickable);
-    }
-    await new Promise(r => setTimeout(r, (GAME_MODE === '30S') ? 120 : 250));
-
-    // Wait for the popup modal to open
-    let popup = null;
-    for (let wait = 0; wait < 14; wait++) {
-      popup = Array.from(document.querySelectorAll('.van-popup, .popup, [class*="popup"], [class*="dialog"]')).find(p => p.offsetHeight > 50 && !p.closest('#jash-hud'));
-      if (popup) break;
-      await new Promise(r => setTimeout(r, 60));
-    }
-    if (!popup) {
-      console.warn('[JASH VIP] ❌ Bet popup did not open!');
-      return false;
-    }
-
-    // 2. Ensure Balance chip "1" is active (multiplier = 1x base)
-    const balanceChips = Array.from(popup.querySelectorAll('div, span, button, uni-view')).filter(e => {
-      const t = (e.textContent || '').trim();
-      return ['1', '10', '100', '1000'].includes(t) && e.children.length === 0;
-    });
-    const chip1 = balanceChips.find(e => (e.textContent || '').trim() === '1');
-    if (chip1) {
-      triggerFullClick(chip1);
-      await new Promise(r => setTimeout(r, (GAME_MODE === '30S') ? 30 : 60));
-    }
-
-    // 3. Set Quantity with Real Total Verification
-    await setModalQuantity(popup, amount);
-
-    // 4. Ensure "I agree" checkbox is checked if present
-    const agreeBox = popup.querySelector('.van-checkbox, [class*="agree"], [class*="rule"]');
-    if (agreeBox) {
-      const isChecked = agreeBox.classList.contains('van-checkbox--checked') || agreeBox.getAttribute('aria-checked') === 'true';
-      if (!isChecked) {
-        triggerFullClick(agreeBox);
-        await new Promise(r => setTimeout(r, (GAME_MODE === '30S') ? 30 : 60));
-      }
-    }
-
-    // 5. Submit Bet (Confirm Button)
-    let confirmBtn = popup.querySelector('button[class*="submit"], button[class*="confirm"], .van-button--danger, .van-button--primary, [class*="btn-confirm"], [class*="btn-submit"]');
-    if (!confirmBtn) {
-      const allPopupEls = Array.from(popup.querySelectorAll('*')).filter(e => !e.closest('#jash-hud'));
-      const totalEls = allPopupEls.filter(e => {
-        const t = (e.textContent || '').trim();
-        return /Total\s*amount/i.test(t) && !/Cancel/i.test(t) && t.length <= 40;
-      });
-      confirmBtn = totalEls.find(e => e.tagName === 'BUTTON' || e.classList.contains('van-button') || e.getAttribute('role') === 'button');
-      if (!confirmBtn && totalEls.length > 0) {
-        confirmBtn = totalEls[totalEls.length - 1];
-      }
-      if (!confirmBtn) {
-        confirmBtn = allPopupEls.find(e => {
-          const t = (e.textContent || '').trim();
-          return /^(Confirm|Submit|Order|Buy|Bet|Presale|Pre-sale|立即投注)$/i.test(t) && !/Cancel/i.test(t);
-        });
-      }
-    }
-
-    if (!confirmBtn) {
-      console.warn('[JASH VIP] ❌ Confirm button not found inside popup!');
-      return false;
-    }
-
-    const clickableContainer = confirmBtn.closest('button, .van-button, [role="button"]') || confirmBtn;
-
-    console.log(`[JASH VIP] 🚀 Confirming bet: ${target} ₹${amount}...`, confirmBtn);
-    triggerFullClick(confirmBtn);
-    if (clickableContainer !== confirmBtn) {
-      triggerFullClick(clickableContainer);
-    }
-    try { confirmBtn.click(); } catch (e) {}
-
-    await new Promise(r => setTimeout(r, (GAME_MODE === '30S') ? 150 : 300));
-    return true;
   }
 
   // ── 11. TIME UTILITIES (ADAPTIVE 1M & 30S) ─────────────────
+  function parseCountdownText(text, maxAllowedSec, allowBareDigits) {
+    const clean = (text || '').replace(/\s+/g, '');
+    if (!clean || clean.length > 18) return null;
+    const m = clean.match(/(\d{1,2}):(\d{2})/);
+    if (m) {
+      const sec = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+      if (!isNaN(sec) && sec >= 0 && sec <= maxAllowedSec) return sec;
+    }
+    if (allowBareDigits) {
+      const dm = clean.match(/^(\d{2})(\d{2})$/);
+      if (dm) {
+        const sec = parseInt(dm[1], 10) * 60 + parseInt(dm[2], 10);
+        if (!isNaN(sec) && sec >= 0 && sec <= maxAllowedSec) return sec;
+      }
+    }
+    return null;
+  }
+
   function getTimerSeconds() {
-    // 1. Scrape actual countdown from DOM if present (100% real-time sync with site)
+    const maxAllowedSec = (GAME_MODE === '30S') ? 31 : 61;
+    const selectorGroups = [
+      { sel: '.van-count-down, [class*="countdown" i], [class*="count-down" i], [class*="TimeLeft" i], [class*="time_box" i], [class*="timeBox" i], [class*="time-box" i], [class*="clock" i]', bare: true },
+      { sel: '[class*="time" i]', bare: false }
+    ];
     try {
-      const cdEls = document.querySelectorAll('.van-count-down, [class*="countdown"], [class*="count-down"], [class*="time_box"], [class*="timeBox"], [class*="clock"], [class*="time"]');
-      for (const el of cdEls) {
-        if (el.closest('#jash-hud')) continue;
-        const text = (el.textContent || '').replace(/\s+/g, '');
-        const m = text.match(/(\d{1,2}):(\d{2})/);
-        if (m) {
-          const sec = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-          if (!isNaN(sec) && sec >= 0 && sec <= 300) return sec;
+      for (const group of selectorGroups) {
+        const cdEls = document.querySelectorAll(group.sel);
+        for (const el of cdEls) {
+          if (el.closest('#jash-hud')) continue;
+          if (el.closest('.game-history, .my-history, [class*="history" i], [class*="record" i], table, [class*="GameRecord" i]')) continue;
+          if (!isElVisible(el)) continue;
+          const sec = parseCountdownText(el.textContent, maxAllowedSec, group.bare);
+          if (sec !== null) return sec;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // Fallback: Clock-based modulo
     const iv = (GAME_MODE === '30S') ? 30 : 60;
@@ -1238,11 +1454,26 @@
       if (href.includes('wingo_1m') || href.includes('gamecode=wingo_1m') || href.includes('wingo1m') || href.includes('wingo_60s')) {
         return '1M';
       }
-    } catch (e) {}
+    } catch (e) { }
 
-    // 2. Check DOM period numbers
+    // 2. Check visible active tab buttons first (avoids hidden keep-alive tab DOM periods hijacking mode)
     try {
-      const allText = Array.from(document.querySelectorAll('div, span, p, b, h1, h2, h3')).filter(e => !e.closest('#jash-hud'));
+      const activeTabs = document.querySelectorAll('.van-tab--active, .active, [class*="tab" i][class*="active" i], [class*="tab" i][class*="selected" i]');
+      for (const activeTab of activeTabs) {
+        if (activeTab.closest('#jash-hud') || !isElVisible(activeTab)) continue;
+        const tText = (activeTab.textContent || '').toLowerCase();
+        if (tText.includes('30s') || tText.includes('30 s') || tText.includes('30sec')) return '30S';
+        if (tText.includes('1m') || tText.includes('1 min') || tText.includes('1min') || tText.includes('60s')) return '1M';
+      }
+    } catch (e) { }
+
+    // 3. Check visible DOM period numbers outside history tables
+    try {
+      const allText = Array.from(document.querySelectorAll('div, span, p, b, h1, h2, h3')).filter(e =>
+        !e.closest('#jash-hud')
+        && !e.closest('.game-history, .my-history, [class*="history" i], [class*="record" i], table')
+        && isElVisible(e)
+      );
       for (const el of allText) {
         const txt = (el.textContent || '').trim();
         const m = txt.match(/\b(202\d{11,15})\b/);
@@ -1252,19 +1483,25 @@
           if (p.includes('10001')) return '1M';
         }
       }
-    } catch (e) {}
-
-    // 3. Check active tab buttons
-    try {
-      const activeTab = document.querySelector('.van-tab--active, .active, [class*="tab"][class*="active"], [class*="tab"][class*="selected"]');
-      if (activeTab) {
-        const tText = (activeTab.textContent || '').toLowerCase();
-        if (tText.includes('30s') || tText.includes('30 s') || tText.includes('30sec')) return '30S';
-        if (tText.includes('1m') || tText.includes('1 min') || tText.includes('1min') || tText.includes('60s')) return '1M';
-      }
-    } catch (e) {}
+    } catch (e) { }
 
     return null;
+  }
+
+  function clearCrossModeState() {
+    PLACED_PERIODS.clear();
+    LOCKED_TIME_BUCKETS.clear();
+    RESOLVED_PERIODS.clear();
+    FAILED_RETRY_MAP.clear();
+    nextAllowedPeriod = null;
+    cooldownArmedPeriod = null;
+    cooldownSkipCount = 0;
+    activeWinStreak = 0;
+    safeRemove('JASH_NEXT_ALLOWED_P');
+    safeRemove('JASH_SKIP_ROUNDS');
+    safeRemove('JASH_COOLDOWN_FROM');
+    safeRemove('JASH_BURST_COUNT');
+    safeSet('JASH_ACTIVE_WIN_STREAK', '0');
   }
 
   function syncGameMode(forcedMode = null) {
@@ -1272,13 +1509,15 @@
     if (detected && detected !== GAME_MODE) {
       console.log(`%c[👑 JASH VIP] 🔄 AUTO-SWITCHED GAME MODE: ${GAME_MODE} ➔ ${detected}`, 'background:linear-gradient(90deg,#ff3366,#ff0055);color:#fff;font-weight:900;padding:6px 12px;border-radius:4px;');
       GAME_MODE = detected;
-      localStorage.setItem('JASH_MODE', GAME_MODE);
+      safeSet('JASH_MODE', GAME_MODE);
 
       DRAW_HISTORY_MAP.clear();
       LOTTERY_HISTORY = [];
       CURRENT_API_DRAWS = [];
-      CURRENT_SIGNAL_PREDICTION = null;
+      currentPeriod = null;
       pendingBet = null;
+      lastFetchedTime = 0;
+      clearCrossModeState();
 
       updateModeButtonUI();
       updateHud();
@@ -1286,271 +1525,360 @@
     }
   }
 
-  // ── 12. CYBER GLASSMORPHIC VIP HUD ────────────────────────
-  function createHud() {
-    if (document.getElementById('jash-hud')) return;
-    const target = document.body || document.documentElement;
-    if (!target) return;
+  // ── 12. CYBER GLASSMORPHIC VIP HUD (TRUSTED-TYPES & SPA SAFE) ──
+  function makeDomEl(tag, css, props, children) {
+    const node = document.createElement(tag);
+    if (css) node.style.cssText = css;
+    if (props) {
+      for (const k in props) {
+        if (k === 'text') node.textContent = props[k];
+        else if (k === 'value') node.value = props[k];
+        else node.setAttribute(k, props[k]);
+      }
+    }
+    if (children) {
+      for (const c of children) {
+        if (c) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+      }
+    }
+    return node;
+  }
 
-    const hud = document.createElement('div');
-    hud.id = 'jash-hud';
-    hud.style.cssText = `
-      position:fixed;top:130px;right:12px;z-index:2147483647;touch-action:none;
-      width:285px;background:rgba(6,9,16,0.96);
+  function createHud() {
+    if (isTinySubframeNow()) return;
+    const hostTarget = document.body || document.documentElement;
+    if (!hostTarget || document.getElementById('jash-hud')) return;
+
+    const hud = makeDomEl('div', `
+      position:fixed!important;top:12px;right:12px;width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow-y:auto;z-index:2147483647!important;
+      display:block!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;
+      background:rgba(8,11,20,0.95);
       border:1.5px solid rgba(0,245,160,0.55);border-radius:14px;
       backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
       box-shadow:0 12px 40px rgba(0,0,0,0.85),0 0 20px rgba(0,245,160,0.22);
       font-family:-apple-system,BlinkMacSystemFont,'Space Grotesk',Segoe UI,Roboto,sans-serif;
       color:#fff;font-size:12px;padding:11px;user-select:none;
-      transition: all 0.2s ease;
-    `;
+      transition:all 0.2s ease;
+    `, { id: 'jash-hud' });
 
-    hud.innerHTML = `
-      <div id="j-header-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:6px;cursor:move;">
-        <span style="font-weight:900;font-size:13px;background:linear-gradient(135deg,#00f5a0,#00d9ff,#ff3366);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">👑 JASH VIP ULTIMATE 1</span>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <span id="j-timer" style="font-weight:900;color:#00f5a0;font-size:13px;font-family:monospace;">--s</span>
-          <button id="j-min-btn" style="background:rgba(255,255,255,0.1);border:none;color:#fff;border-radius:4px;font-size:10px;cursor:pointer;padding:2px 6px;">−</button>
-        </div>
-      </div>
+    const headerRowEl = makeDomEl('div',
+      'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:6px;cursor:move;',
+      { id: 'j-header-row' },
+      [
+        makeDomEl('span', 'font-weight:900;font-size:13px;background:linear-gradient(135deg,#00f5a0,#00d9ff,#ff3366);-webkit-background-clip:text;-webkit-text-fill-color:transparent;', { text: '👑 JASH VIP ULTIMATE 1' }),
+        makeDomEl('div', 'display:flex;align-items:center;gap:6px;', null, [
+          makeDomEl('span', 'font-weight:900;color:#00f5a0;font-size:13px;font-family:monospace;', { id: 'j-timer', text: '--s' }),
+          makeDomEl('button', 'background:rgba(255,255,255,0.1);border:none;color:#fff;border-radius:4px;font-size:10px;cursor:pointer;padding:2px 6px;', { id: 'j-min-btn', text: '−' })
+        ])
+      ]
+    );
 
-      <div id="j-main-body">
-        <div style="display:flex;gap:5px;margin-bottom:8px;">
-          <button id="j-mode-btn" title="Click to toggle between 1M and 30S" style="flex:1.6;padding:6px 0;background:rgba(0,245,160,0.12);border:1px solid rgba(0,245,160,0.35);border-radius:6px;color:#00f5a0;font-weight:900;font-size:10px;text-align:center;cursor:pointer;transition:all 0.2s;">
-            <span id="j-mode-text">${GAME_MODE === '30S' ? '🔥 WINGO 30S' : '⚡ WINGO 1M'}</span> <span style="font-size:8px;opacity:0.75">(TOGGLE)</span>
-          </button>
-          <button id="j-reset-top-btn" title="Complete Reset: streak, steps, stats, storage" style="flex:1;padding:6px 0;background:rgba(239,68,68,0.22);border:1.5px solid rgba(239,68,68,0.6);border-radius:6px;color:#fca5a5;font-weight:900;font-size:10px;cursor:pointer;box-shadow:0 0 10px rgba(239,68,68,0.2);">
-            🔄 RESET
-          </button>
-        </div>
+    const modeBtn = makeDomEl('button',
+      'flex:1.4;padding:6px 0;background:rgba(0,245,160,0.12);border:1px solid rgba(0,245,160,0.35);border-radius:6px;color:#00f5a0;font-weight:900;font-size:10px;text-align:center;cursor:pointer;transition:all 0.2s;',
+      { id: 'j-mode-btn', title: 'Click to toggle between 1M and 30S' },
+      [
+        makeDomEl('span', '', { id: 'j-mode-text', text: GAME_MODE === '30S' ? '🔥 WINGO 30S' : '⚡ WINGO 1M' }),
+        ' ',
+        makeDomEl('span', 'font-size:8px;opacity:0.75;', { text: '(TOGGLE)' })
+      ]
+    );
 
-        <!-- Glowing Primary Prediction Display -->
-        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:9px;text-align:center;margin-bottom:8px;">
-          <div style="font-size:10px;color:#94a3b8;margin-bottom:3px;" id="j-pattern-lbl">⏳ SYNCING API...</div>
-          <div id="j-pred-call" style="font-size:26px;font-weight:900;letter-spacing:1px;color:#E4FF4A;text-shadow:0 0 14px rgba(228,255,74,0.45);">--</div>
-          <div style="display:flex;justify-content:center;gap:8px;font-size:10px;color:#94a3b8;margin-top:4px;">
-            <span>CONF: <b id="j-conf-val" style="color:#00f5a0;">--%</b></span>
-            <span>GUARD: <b id="j-guard-val" style="color:#00d9ff;">SAFE (L1)</b></span>
-          </div>
-        </div>
+    const topBtnRow = makeDomEl('div', 'display:flex;gap:5px;margin-bottom:8px;', null, [
+      modeBtn,
+      makeDomEl('button', 'flex:1.6;padding:6px 0;background:linear-gradient(90deg,#00b040,#00ff6a);border:none;border-radius:6px;color:#000;font-weight:900;font-size:10.5px;cursor:pointer;box-shadow:0 0 10px rgba(0,255,106,0.3);', { id: 'j-start-btn', text: '▶ START AUTOBET' })
+    ]);
 
-        <!-- Multi-Model Consensus Matrix (TGX L1-L6 + Titan + Radhe + Suresh + Markov + Pain + Nexa) -->
-        <div style="background:rgba(255,255,255,0.03);padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);margin-bottom:8px;">
-          <div style="display:flex;justify-content:space-between;font-size:9px;color:#94a3b8;margin-bottom:4px;font-weight:bold;">
-            <span>⚡ MULTI-MODEL CONSENSUS</span>
-            <span style="color:#00f5a0;">• SYNCHRONIZED</span>
-          </div>
-          <!-- Row 1: TGX 6-Logics -->
-          <div style="display:grid;grid-template-columns:repeat(6, 1fr);gap:2px;margin-bottom:4px;font-size:9px;font-family:monospace;text-align:center;">
-            <div id="m-l1" style="background:rgba(255,255,255,0.05);padding:2px 0;border-radius:3px;">L1:--</div>
-            <div id="m-l2" style="background:rgba(255,255,255,0.05);padding:2px 0;border-radius:3px;">L2:--</div>
-            <div id="m-l3" style="background:rgba(255,255,255,0.05);padding:2px 0;border-radius:3px;">L3:--</div>
-            <div id="m-l4" style="background:rgba(255,255,255,0.05);padding:2px 0;border-radius:3px;">L4:--</div>
-            <div id="m-l5" style="background:rgba(255,255,255,0.05);padding:2px 0;border-radius:3px;">L5:--</div>
-            <div id="m-l6" style="background:rgba(255,255,255,0.05);padding:2px 0;border-radius:3px;">L6:--</div>
-          </div>
-          <!-- Row 2: Titan, Radhe, Suresh -->
-          <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:3px;margin-bottom:3px;font-size:9.5px;font-family:monospace;text-align:center;">
-            <div id="m-titan" style="background:rgba(255,255,255,0.05);padding:3px 0;border-radius:4px;">TITAN:--</div>
-            <div id="m-radhe" style="background:rgba(255,255,255,0.05);padding:3px 0;border-radius:4px;">RADHE:--</div>
-            <div id="m-suresh" style="background:rgba(255,255,255,0.05);padding:3px 0;border-radius:4px;">SURESH:--</div>
-          </div>
-          <!-- Row 3: Markov, Pain, Nexa -->
-          <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:3px;font-size:9.5px;font-family:monospace;text-align:center;">
-            <div id="m-markov" style="background:rgba(255,255,255,0.05);padding:3px 0;border-radius:4px;">MARKOV:--</div>
-            <div id="m-pain" style="background:rgba(255,255,255,0.05);padding:3px 0;border-radius:4px;">PAIN:--</div>
-            <div id="m-nexa" style="background:rgba(255,255,255,0.05);padding:3px 0;border-radius:4px;">NEXA:--</div>
-          </div>
-        </div>
+    const statusPill = makeDomEl('div',
+      'background:rgba(0,245,160,0.08);border:1px solid rgba(0,245,160,0.25);border-radius:6px;padding:5px 8px;font-size:10px;color:#00f5a0;font-weight:bold;text-align:center;margin-bottom:8px;font-family:monospace;',
+      { id: 'j-status-pill', text: bettingStatusText }
+    );
 
-        <!-- Stake Controls (Unlimited Martingale) -->
-        <div style="display:flex;gap:6px;margin-bottom:8px;">
-          <div style="flex:1;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:6px;">
-            <div style="font-size:9px;color:#94a3b8;">BASE BET</div>
-            <div style="display:flex;align-items:center;gap:2px;">
-              <span style="color:#00f5a0;font-weight:bold;">₹</span>
-              <input id="j-base-input" type="number" value="${BASE_BET}" min="1" style="width:100%;background:transparent;border:none;color:#fff;font-weight:bold;font-size:12px;outline:none;" />
-            </div>
-          </div>
-          <div style="flex:1;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:6px;">
-            <div style="font-size:9px;color:#94a3b8;">CURRENT BET (UNLIMITED)</div>
-            <div id="j-current-bet-display" style="font-weight:bold;color:#E4FF4A;font-size:12px;">₹${currentBet}</div>
-          </div>
-        </div>
+    const predCard = makeDomEl('div',
+      'background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:12px;text-align:center;margin-bottom:8px;',
+      null,
+      [
+        makeDomEl('div', 'font-size:10px;color:#94a3b8;margin-bottom:4px;', { id: 'j-pattern-lbl', text: 'STRATEGY: SYNCING DRAWS...' }),
+        makeDomEl('div', 'font-size:32px;font-weight:900;letter-spacing:2px;color:#E4FF4A;text-shadow:0 0 16px rgba(228,255,74,0.5);', { id: 'j-pred-call', text: '--' }),
+        makeDomEl('div', 'display:flex;justify-content:center;gap:12px;font-size:11px;color:#94a3b8;margin-top:6px;', null, [
+          makeDomEl('span', '', null, ['CONF: ', makeDomEl('b', 'color:#00f5a0;', { id: 'j-conf-val', text: '88%' })]),
+          makeDomEl('span', '', null, ['MARTINGALE: ', makeDomEl('b', 'color:#ffcc00;', { id: 'j-mart-label', text: 'STEP 1 (₹5)' })])
+        ])
+      ]
+    );
 
-        <div style="display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;margin-bottom:8px;padding:0 2px;">
-          <span>Streak: <b id="j-streak-lbl" style="color:#fff;">${LOSS_STREAK} (L${LOSS_STREAK + 1})</b></span>
-          <span>Score: <b id="j-score-lbl" style="color:#00f5a0;">${wins}W</b> / <b style="color:#ff3366;">${losses}L</b></span>
-        </div>
+    const baseRow = makeDomEl('div',
+      'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;background:rgba(255,255,255,0.02);padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);',
+      null,
+      [
+        makeDomEl('div', 'flex:1;', null, [
+          makeDomEl('div', 'font-size:9px;color:#94a3b8;', { text: 'BASE BET' }),
+          makeDomEl('div', 'display:flex;align-items:center;gap:3px;margin-top:2px;', null, [
+            makeDomEl('span', 'color:#00f5a0;font-weight:900;font-size:12px;', { text: '₹' }),
+            makeDomEl('input', 'width:52px;background:#111528;border:1px solid rgba(0,245,160,0.4);border-radius:4px;color:#00f5a0;font-weight:900;font-size:12px;padding:2px 5px;outline:none;', { id: 'j-base-input', type: 'number', min: '1', value: String(BASE_MAIN_BET) })
+          ])
+        ]),
+        makeDomEl('div', 'flex:1.2;', null, [
+          makeDomEl('div', 'font-size:9px;color:#94a3b8;', { text: 'NEXT STAKE' }),
+          makeDomEl('div', 'font-size:11.5px;font-weight:900;color:#ffcc00;font-family:monospace;margin-top:3px;', { id: 'j-next-bet-summary', text: `₹${getStakeForStep(martingaleStep)} (${getProgressionPreview()})` })
+        ]),
+        makeDomEl('button', 'background:rgba(239,68,68,0.2);border:1px solid rgba(239,68,68,0.5);color:#fca5a5;border-radius:6px;font-size:10px;font-weight:900;padding:6px 10px;cursor:pointer;', { id: 'j-reset-step-btn', title: 'Reset Martingale step and clear cooldown', text: 'RESET 🔄' })
+      ]
+    );
 
-        <!-- Action Bar with prominent START AUTOBET and RESET buttons -->
-        <div style="display:flex;gap:6px;margin-bottom:8px;">
-          <button id="j-toggle-btn" style="flex:1.8;padding:9px 0;background:linear-gradient(135deg,#00f5a0,#00d9ff);border:none;border-radius:8px;color:#000;font-weight:900;font-size:11px;cursor:pointer;box-shadow:0 0 15px rgba(0,245,160,0.4);transition:all 0.2s;">
-            ▶ START AUTOBET
-          </button>
-          <button id="j-reset-btn" title="Complete Reset: streak, steps, stats, storage" style="flex:1.2;padding:9px 0;background:rgba(239,68,68,0.28);border:1.5px solid rgba(239,68,68,0.7);border-radius:8px;color:#fca5a5;font-weight:900;font-size:11px;cursor:pointer;box-shadow:0 0 12px rgba(239,68,68,0.3);transition:all 0.2s;display:flex;align-items:center;justify-content:center;gap:3px;">
-            🔄 RESET
-          </button>
-        </div>
+    const tpRow = makeDomEl('div',
+      'display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;background:rgba(0,245,160,0.04);padding:7px 9px;border-radius:8px;border:1px solid rgba(0,245,160,0.22);',
+      null,
+      [
+        makeDomEl('button',
+          `background:${TP_ENABLED ? 'linear-gradient(90deg,#00b040,#00f5a0)' : 'rgba(148,163,184,0.16)'};border:1px solid ${TP_ENABLED ? 'rgba(0,245,160,0.6)' : 'rgba(148,163,184,0.35)'};color:${TP_ENABLED ? '#000' : '#94a3b8'};border-radius:6px;font-size:10px;font-weight:900;padding:6px 8px;cursor:pointer;white-space:nowrap;`,
+          { id: 'j-tp-btn', title: 'Toggle Take Profit Max Win Stop', text: TP_ENABLED ? '🎯 TP: ON' : '🎯 TP: OFF' }
+        ),
+        makeDomEl('div', 'display:flex;align-items:center;gap:4px;', null, [
+          makeDomEl('span', 'font-size:9px;color:#94a3b8;font-weight:700;', { text: 'MAX:' }),
+          makeDomEl('input', 'width:48px;background:#111528;border:1px solid rgba(0,245,160,0.4);border-radius:4px;color:#00f5a0;font-weight:900;font-size:12px;padding:2px 5px;outline:none;text-align:center;', { id: 'j-tp-input', type: 'number', min: '1', value: String(TP_TARGET) }),
+          makeDomEl('button', 'background:rgba(0,217,255,0.12);border:1px solid rgba(0,217,255,0.35);color:#00d9ff;border-radius:4px;font-size:9.5px;font-weight:900;padding:3px 6px;cursor:pointer;', { id: 'j-tp-unit-btn', title: 'Switch unit between WINS count and ₹ net profit', text: TP_UNIT === 'PROFIT' ? '₹' : 'WINS' })
+        ]),
+        makeDomEl('div', 'font-size:10px;font-weight:900;font-family:monospace;color:#94a3b8;white-space:nowrap;', {
+          id: 'j-tp-progress',
+          text: TP_UNIT === 'PROFIT' ? `${tpSessionProfit >= 0 ? '+' : ''}₹${tpSessionProfit.toFixed(0)}/₹${TP_TARGET}` : `${tpSessionWins}/${TP_TARGET}`
+        })
+      ]
+    );
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:4px;">
-          <span style="font-size:9px;color:#94a3b8;font-weight:bold;">ACTIVITY LOG</span>
-          <button id="j-clear-btn" style="background:none;border:none;color:#fca5a5;font-size:9px;cursor:pointer;padding:1px 4px;border-radius:3px;text-decoration:underline;">Clear Log</button>
-        </div>
-        <div id="j-feed-box" style="margin-top:4px;max-height:85px;overflow-y:auto;font-size:9px;font-family:monospace;">
-          <div style="color:#64748b;text-align:center;">Feed will appear here</div>
-        </div>
-      </div>
-    `;
+    const cooldownRow = makeDomEl('div',
+      'background:rgba(139,92,246,0.1);border:1px dashed rgba(139,92,246,0.35);border-radius:6px;padding:5px 8px;font-size:9.5px;color:#c084fc;display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;',
+      { id: 'j-cooldown-badge' },
+      [
+        makeDomEl('span', '', null, ['🎲 ', makeDomEl('b', '', { text: 'CYCLE:' }), ' WIN UNTIL LOSS · 1-15 RNG']),
+        makeDomEl('span', 'font-weight:900;font-family:monospace;color:#00f5a0;', { id: 'j-cooldown-timer', text: `PLAY · ${activeWinStreak}W STREAK` })
+      ]
+    );
 
-    target.appendChild(hud);
+    const winRatePct = (wins + losses) > 0 ? Math.round((wins / (wins + losses)) * 100) : 0;
+    const statsRow = makeDomEl('div', 'display:flex;gap:4px;margin-bottom:8px;font-size:9.5px;text-align:center;', null, [
+      makeDomEl('div', 'flex:1;background:rgba(0,245,160,0.08);padding:5px 0;border-radius:6px;border:1px solid rgba(0,245,160,0.2);', null, [
+        makeDomEl('div', 'color:#94a3b8;', { text: 'WINS' }),
+        makeDomEl('div', 'color:#00f5a0;font-weight:bold;font-size:13px;', { id: 'j-wins-val', text: String(wins) })
+      ]),
+      makeDomEl('div', 'flex:1;background:rgba(239,68,68,0.08);padding:5px 0;border-radius:6px;border:1px solid rgba(239,68,68,0.2);', null, [
+        makeDomEl('div', 'color:#94a3b8;', { text: 'LOSSES' }),
+        makeDomEl('div', 'color:#ef4444;font-weight:bold;font-size:13px;', { id: 'j-loss-val', text: String(losses) })
+      ]),
+      makeDomEl('div', 'flex:1;background:rgba(228,255,74,0.08);padding:5px 0;border-radius:6px;border:1px solid rgba(228,255,74,0.2);', null, [
+        makeDomEl('div', 'color:#94a3b8;', { text: 'WIN RATE' }),
+        makeDomEl('div', 'color:#E4FF4A;font-weight:bold;font-size:13px;', { id: 'j-rate-val', text: `${winRatePct}%` })
+      ])
+    ]);
 
-    // Draggable HUD handler
-    (function makeDraggable() {
-      let isDragging = false, startX, startY, origLeft, origTop;
-      const header = document.getElementById("j-header-row");
-      if (!header) return;
+    const historyBox = makeDomEl('div',
+      'background:rgba(0,0,0,0.2);padding:6px;border-radius:8px;border:1px solid rgba(255,255,255,0.05);max-height:120px;overflow-y:auto;',
+      { id: 'j-history-box' },
+      [
+        makeDomEl('div', 'font-size:9px;color:#94a3b8;margin-bottom:4px;font-weight:bold;', { text: 'RECENT BETS & HEDGE RESULTS' }),
+        makeDomEl('div', 'display:flex;flex-direction:column;gap:3px;font-size:9.5px;font-family:monospace;', { id: 'j-bets-list' })
+      ]
+    );
 
-      function onStart(e) {
-        if (e.target && e.target.id === "j-min-btn") return;
-        isDragging = true;
-        const cx = e.touches ? e.touches[0].clientX : e.clientX;
-        const cy = e.touches ? e.touches[0].clientY : e.clientY;
-        startX = cx;
-        startY = cy;
-        const rect = hud.getBoundingClientRect();
-        origLeft = rect.left;
-        origTop = rect.top;
-        hud.style.right = "auto";
-        hud.style.left = origLeft + "px";
-        hud.style.top = origTop + "px";
-      }
+    const mainBodyEl = makeDomEl('div', '', { id: 'j-main-body' }, [
+      topBtnRow, statusPill, predCard, baseRow, tpRow, cooldownRow, statsRow, historyBox
+    ]);
 
-      function onMove(e) {
-        if (!isDragging) return;
-        const cx = e.touches ? e.touches[0].clientX : e.clientX;
-        const cy = e.touches ? e.touches[0].clientY : e.clientY;
-        const dx = cx - startX;
-        const dy = cy - startY;
-        hud.style.left = Math.max(2, Math.min(window.innerWidth - 290, origLeft + dx)) + "px";
-        hud.style.top = Math.max(2, Math.min(window.innerHeight - 80, origTop + dy)) + "px";
-      }
+    hud.appendChild(headerRowEl);
+    hud.appendChild(mainBodyEl);
+    (document.body || document.documentElement).appendChild(hud);
 
-      function onEnd() { isDragging = false; }
+    // Draggable HUD functionality (mouse + touch)
+    let isDragging = false, startX, startY, origLeft, origTop;
+    const headerRow = hud.querySelector('#j-header-row');
+    const beginDrag = (cx, cy, target) => {
+      if (target && target.tagName === 'BUTTON') return;
+      isDragging = true;
+      startX = cx;
+      startY = cy;
+      const rect = hud.getBoundingClientRect();
+      origLeft = rect.left;
+      origTop = rect.top;
+      hud.style.right = 'auto';
+      hud.style.bottom = 'auto';
+      hud.style.left = origLeft + 'px';
+      hud.style.top = origTop + 'px';
+    };
+    const moveDrag = (cx, cy) => {
+      if (!isDragging) return;
+      hud.style.left = (origLeft + (cx - startX)) + 'px';
+      hud.style.top = (origTop + (cy - startY)) + 'px';
+    };
+    headerRow.addEventListener('mousedown', (e) => beginDrag(e.clientX, e.clientY, e.target));
+    window.addEventListener('mousemove', (e) => moveDrag(e.clientX, e.clientY));
+    window.addEventListener('mouseup', () => { isDragging = false; });
+    headerRow.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches[0]) beginDrag(e.touches[0].clientX, e.touches[0].clientY, e.target);
+    }, { passive: true });
+    window.addEventListener('touchmove', (e) => {
+      if (isDragging && e.touches && e.touches[0]) moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    window.addEventListener('touchend', () => { isDragging = false; });
 
-      header.addEventListener("mousedown", onStart);
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onEnd);
-      header.addEventListener("touchstart", onStart, { passive: true });
-      window.addEventListener("touchmove", onMove, { passive: true });
-      window.addEventListener("touchend", onEnd);
-    })();
+    // Minimize Toggle
+    hud.querySelector('#j-min-btn').onclick = () => {
+      isMinimized = !isMinimized;
+      hud.querySelector('#j-main-body').style.display = isMinimized ? 'none' : 'block';
+      hud.querySelector('#j-min-btn').textContent = isMinimized ? '+' : '−';
+    };
 
     // Mode Toggle
-    document.getElementById('j-mode-btn').onclick = () => {
-      GAME_MODE = (GAME_MODE === '1M') ? '30S' : '1M';
-      localStorage.setItem('JASH_MODE', GAME_MODE);
-
-      const modeBtn = document.getElementById('j-mode-btn');
-      const modeTxt = document.getElementById('j-mode-text');
-      if (GAME_MODE === '30S') {
-        modeBtn.style.background = 'rgba(255,51,102,0.18)';
-        modeBtn.style.borderColor = 'rgba(255,51,102,0.45)';
-        modeBtn.style.color = '#ff3366';
-        modeTxt.textContent = '🔥 WINGO 30S';
-      } else {
-        modeBtn.style.background = 'rgba(0,245,160,0.12)';
-        modeBtn.style.borderColor = 'rgba(0,245,160,0.35)';
-        modeBtn.style.color = '#00f5a0';
-        modeTxt.textContent = '⚡ WINGO 1M';
-      }
-
-      DRAW_HISTORY_MAP.clear();
-      LOTTERY_HISTORY = [];
-      CURRENT_API_DRAWS = [];
-      CURRENT_SIGNAL_PREDICTION = null;
-      pendingBet = null;
-      fetchDrawHistory();
-      updateHud();
-      console.log(`%c[👑 JASH VIP] Switched Mode to: ${GAME_MODE}`, 'background:#00d9ff;color:#000;font-weight:bold;');
+    hud.querySelector('#j-mode-btn').onclick = () => {
+      syncGameMode(GAME_MODE === '30S' ? '1M' : '30S');
     };
 
-    // Minimize HUD
-    document.getElementById('j-min-btn').onclick = (e) => {
-      e.stopPropagation();
-      isMinimized = !isMinimized;
-      document.getElementById('j-main-body').style.display = isMinimized ? 'none' : 'block';
-      document.getElementById('j-min-btn').textContent = isMinimized ? '+' : '−';
-    };
-
-    // Start / Stop Autobet
-    document.getElementById('j-toggle-btn').onclick = () => {
+    // Start / Stop Autobet Button (Unfreezes and clears locks instantly)
+    const startBtn = hud.querySelector('#j-start-btn');
+    startBtn.onclick = () => {
       running = !running;
-      const btn = document.getElementById('j-toggle-btn');
-      if (running) {
-        btn.textContent = '■ STOP AUTOBET (ACTIVE)';
-        btn.style.background = 'linear-gradient(135deg,#ff3366,#ff0055)';
-        btn.style.boxShadow = '0 0 15px rgba(255,51,102,0.4)';
-        btn.style.color = '#fff';
-      } else {
-        btn.textContent = '▶ START AUTOBET';
-        btn.style.background = 'linear-gradient(135deg,#00f5a0,#00d9ff)';
-        btn.style.boxShadow = '0 0 15px rgba(0,245,160,0.4)';
-        btn.style.color = '#000';
-      }
-    };
-
-    // Base Bet Input
-    document.getElementById('j-base-input').onchange = (e) => {
-      let val = parseInt(e.target.value, 10);
-      if (isNaN(val) || val < 1) val = 3;
-      BASE_BET = val;
-      currentBet = getStakeForStep(BASE_BET, martingaleStep);
-      persistAll();
-      updateHud();
-    };
-
-
-
-    // Complete Reset Triggers (Both Header and Action Bar Buttons)
-    const triggerFullReset = (e) => {
-      if (e) e.stopPropagation();
-      LOSS_STREAK = 0;
-      martingaleStep = 0;
-      currentEngineLevel = 1;
-      currentBet = getStakeForStep(BASE_BET, 0);
-      wins = 0;
-      losses = 0;
-      RECORDED_BETS = [];
-      pendingBet = null;
+      isBettingInProgress = false;
       PLACED_PERIODS.clear();
-      RESOLVED_PERIODS.clear();
       LOCKED_TIME_BUCKETS.clear();
-      try {
-        localStorage.removeItem('JASH_BETS');
-        localStorage.removeItem('JASH_WINS');
-        localStorage.removeItem('JASH_LOSSES');
-        localStorage.removeItem('JASH_STEP');
-        localStorage.removeItem('JASH_LOSS_STREAK');
-        localStorage.removeItem('JASH_LAST_PRED');
-        localStorage.removeItem('JASH_LAST_BET_P');
-      } catch (err) {}
+      FAILED_RETRY_MAP.clear();
+      if (running && (tpTriggered || isTakeProfitReached())) {
+        tpSessionWins = 0;
+        tpSessionProfit = 0;
+        tpTriggered = false;
+      }
+      bettingStatusText = running ? 'RUNNING · SCANNING ROUND' : 'STOPPED';
       persistAll();
       updateHud();
-      console.log(`%c[👑 JASH VIP] 🔄 FULL RESET: Cleared history, streaks, scores, and reset stake to base ₹${BASE_BET}!`, 'background:#ef4444;color:#fff;font-weight:900;padding:6px;border-radius:4px;');
     };
 
-    const rBtn1 = document.getElementById('j-reset-btn');
-    if (rBtn1) rBtn1.onclick = triggerFullReset;
-    const rBtn2 = document.getElementById('j-reset-top-btn');
-    if (rBtn2) rBtn2.onclick = triggerFullReset;
+    // Take Profit (Max Win Stop) Controls
+    const tpBtn = hud.querySelector('#j-tp-btn');
+    if (tpBtn) {
+      tpBtn.onclick = () => {
+        TP_ENABLED = !TP_ENABLED;
+        if (TP_ENABLED && isTakeProfitReached()) {
+          tpSessionWins = 0;
+          tpSessionProfit = 0;
+          tpTriggered = false;
+        }
+        persistAll();
+        updateHud();
+      };
+    }
 
-    const clearFeedBtn = document.getElementById('j-clear-btn');
-    if (clearFeedBtn) {
-      clearFeedBtn.onclick = (e) => {
-        if (e) e.stopPropagation();
+    const tpInp = hud.querySelector('#j-tp-input');
+    if (tpInp) {
+      const handleTpChange = (e) => {
+        const val = parseInt(e.target.value, 10);
+        if (!isNaN(val) && val >= 1) {
+          TP_TARGET = val;
+          TP_ENABLED = true;
+          tpTriggered = false;
+          persistAll();
+          updateHud();
+        }
+      };
+      tpInp.addEventListener('input', handleTpChange);
+      tpInp.addEventListener('change', handleTpChange);
+    }
+
+    const tpUnitBtn = hud.querySelector('#j-tp-unit-btn');
+    if (tpUnitBtn) {
+      tpUnitBtn.onclick = () => {
+        TP_UNIT = (TP_UNIT === 'WINS') ? 'PROFIT' : 'WINS';
+        tpTriggered = false;
+        persistAll();
+        updateHud();
+      };
+    }
+
+    // Base Bet Input Listener (Dynamic Multiplier & Progression)
+    const baseInp = hud.querySelector('#j-base-input');
+    if (baseInp) {
+      const handleBaseChange = (e) => {
+        const val = parseInt(e.target.value, 10);
+        if (!isNaN(val) && val >= 1) {
+          BASE_MAIN_BET = val;
+          safeSet('JASH_BASE_MAIN', val.toString());
+          updateHud();
+        }
+      };
+      baseInp.addEventListener('input', handleBaseChange);
+      baseInp.addEventListener('change', handleBaseChange);
+    }
+
+    // Reset Step & History & Cooldown Button
+    const resetStepBtn = hud.querySelector('#j-reset-step-btn');
+    if (resetStepBtn) {
+      resetStepBtn.onclick = () => {
+        martingaleStep = 0;
+        LOSS_STREAK = 0;
+        currentEngineLevel = 1;
+        wins = 0;
+        losses = 0;
+        tpSessionWins = 0;
+        tpSessionProfit = 0;
+        tpTriggered = false;
+        activeWinStreak = 0;
         RECORDED_BETS = [];
-        try { localStorage.removeItem('JASH_BETS'); } catch (err) {}
+        PLACED_PERIODS.clear();
+        RESOLVED_PERIODS.clear();
+        LOCKED_TIME_BUCKETS.clear();
+        FAILED_RETRY_MAP.clear();
+        nextAllowedPeriod = null;
+        cooldownArmedPeriod = null;
+        cooldownSkipCount = 0;
+        pendingBet = null;
+        lastBetPeriod = null;
+        safeRemove('JASH_BETS');
+        safeRemove('JASH_WINS');
+        safeRemove('JASH_LOSSES');
+        safeRemove('JASH_STEP');
+        safeRemove('JASH_LOSS_STREAK');
+        safeRemove('JASH_NEXT_ALLOWED_P');
+        safeRemove('JASH_SKIP_ROUNDS');
+        safeRemove('JASH_COOLDOWN_FROM');
+        safeRemove('JASH_BURST_COUNT');
+        safeRemove('JASH_ACTIVE_WIN_STREAK');
+        safeRemove('JASH_LAST_BET_P');
+        safeRemove('JASH_TP_SESS_WINS');
+        safeRemove('JASH_TP_SESS_PROFIT');
+        bettingStatusText = `HISTORY & STATS RESET · READY`;
+        persistAll();
+        updateHud();
+      };
+    }
+
+    // Optional legacy inputs safeguard
+    const inpMain = hud.querySelector('#j-base-main-input');
+    if (inpMain) {
+      inpMain.onchange = () => {
+        BASE_MAIN_BET = Math.max(1, parseInt(inpMain.value, 10) || 5);
+        inpMain.value = BASE_MAIN_BET;
+        persistAll();
+        updateHud();
+      };
+    }
+    const inpOpp = hud.querySelector('#j-base-opp-input');
+    if (inpOpp) {
+      inpOpp.onchange = () => {
+        BASE_OPP_BET = Math.max(1, parseInt(inpOpp.value, 10) || 2);
+        inpOpp.value = BASE_OPP_BET;
+        persistAll();
+        updateHud();
+      };
+    }
+    const martSelect = hud.querySelector('#j-mart-select');
+    if (martSelect) {
+      martSelect.onchange = () => {
+        MARTINGALE_MODE = martSelect.value;
+        persistAll();
+        updateHud();
+      };
+    }
+    const hedgeToggle = hud.querySelector('#j-hedge-toggle');
+    if (hedgeToggle) {
+      hedgeToggle.onclick = () => {
+        HEDGE_MULTIPLIES = !HEDGE_MULTIPLIES;
+        hedgeToggle.textContent = HEDGE_MULTIPLIES ? 'ON' : 'OFF';
         persistAll();
         updateHud();
       };
@@ -1558,94 +1886,171 @@
   }
 
   function updateHud() {
-    createHud();
-    const pred = computePrediction();
+    const hud = document.getElementById('jash-hud');
+    if (!hud) return;
 
-    const callEl = document.getElementById('j-pred-call');
-    const patEl = document.getElementById('j-pattern-lbl');
-    const confEl = document.getElementById('j-conf-val');
-    const guardEl = document.getElementById('j-guard-val');
+    // Sync Start / Stop Button with running state
+    const startBtnEl = hud.querySelector('#j-start-btn');
+    if (startBtnEl) {
+      startBtnEl.textContent = running ? '■ STOP AUTOBET' : '▶ START AUTOBET';
+      startBtnEl.style.background = running ? 'linear-gradient(90deg,#ff3366,#ff0055)' : 'linear-gradient(90deg,#00b040,#00ff6a)';
+      startBtnEl.style.color = running ? '#fff' : '#000';
+    }
 
-    if (callEl && !pred.noData) {
-      callEl.textContent = pred.prediction;
-      callEl.style.color = pred.prediction === 'BIG' ? '#E4FF4A' : '#00D9FF';
-      callEl.style.textShadow = pred.prediction === 'BIG' ? '0 0 14px rgba(228,255,74,0.45)' : '0 0 14px rgba(0,217,255,0.45)';
-      if (patEl) patEl.textContent = pred.patternLabel;
-      if (confEl) confEl.textContent = `${pred.confidence}%`;
-      if (guardEl) {
-        const gl = pred.guardLevel || 1;
-        guardEl.textContent = gl === 1 ? 'SAFE (L1)' : (gl === 2 ? 'DEFENSE (L2)' : 'RECOVERY (L3)');
-        guardEl.style.color = gl === 1 ? '#00f5a0' : (gl === 2 ? '#ffcc00' : '#ff3366');
+    // Sync Take Profit Controls & Progress
+    const tpBtnEl = hud.querySelector('#j-tp-btn');
+    if (tpBtnEl) {
+      tpBtnEl.textContent = TP_ENABLED ? '🎯 TP: ON' : '🎯 TP: OFF';
+      tpBtnEl.style.background = TP_ENABLED ? 'linear-gradient(90deg,#00b040,#00f5a0)' : 'rgba(148,163,184,0.16)';
+      tpBtnEl.style.borderColor = TP_ENABLED ? 'rgba(0,245,160,0.6)' : 'rgba(148,163,184,0.35)';
+      tpBtnEl.style.color = TP_ENABLED ? '#000' : '#94a3b8';
+    }
+    const tpUnitEl = hud.querySelector('#j-tp-unit-btn');
+    if (tpUnitEl) {
+      tpUnitEl.textContent = TP_UNIT === 'PROFIT' ? '₹' : 'WINS';
+    }
+    const tpProgEl = hud.querySelector('#j-tp-progress');
+    if (tpProgEl) {
+      tpProgEl.textContent = TP_UNIT === 'PROFIT'
+        ? `${tpSessionProfit >= 0 ? '+' : ''}₹${tpSessionProfit.toFixed(0)}/₹${TP_TARGET}`
+        : `${tpSessionWins}/${TP_TARGET}`;
+      tpProgEl.style.color = isTakeProfitReached() ? '#ffcc00' : (TP_ENABLED ? '#00f5a0' : '#94a3b8');
+    }
+
+    // Status Pill with Dynamic Glow
+    const statusPill = hud.querySelector('#j-status-pill');
+    if (statusPill) {
+      statusPill.textContent = bettingStatusText;
+      if (bettingStatusText.includes('TAKE PROFIT')) {
+        statusPill.style.background = 'rgba(245,158,11,0.22)';
+        statusPill.style.borderColor = 'rgba(251,191,36,0.75)';
+        statusPill.style.color = '#fde047';
+        statusPill.style.boxShadow = '0 0 14px rgba(251,191,36,0.35)';
+      } else if (bettingStatusText.includes('RNG') || bettingStatusText.includes('WAIT ') || bettingStatusText.includes('LOSS WAIT') || bettingStatusText.includes('ROUND')) {
+        statusPill.style.background = 'rgba(139,92,246,0.18)';
+        statusPill.style.borderColor = 'rgba(139,92,246,0.55)';
+        statusPill.style.color = '#c084fc';
+        statusPill.style.boxShadow = '0 0 12px rgba(139,92,246,0.3)';
+      } else if (bettingStatusText.includes('WAITING 7S')) {
+        statusPill.style.background = 'rgba(234,179,8,0.15)';
+        statusPill.style.borderColor = 'rgba(234,179,8,0.45)';
+        statusPill.style.color = '#fde047';
+        statusPill.style.boxShadow = 'none';
+      } else if (bettingStatusText.includes('PLACED') || bettingStatusText.includes('RUNNING')) {
+        statusPill.style.background = 'rgba(0,245,160,0.1)';
+        statusPill.style.borderColor = 'rgba(0,245,160,0.35)';
+        statusPill.style.color = '#00f5a0';
+        statusPill.style.boxShadow = 'none';
+      } else if (bettingStatusText.includes('FAILED') || bettingStatusText.includes('STOPPED')) {
+        statusPill.style.background = 'rgba(239,68,68,0.12)';
+        statusPill.style.borderColor = 'rgba(239,68,68,0.4)';
+        statusPill.style.color = '#f87171';
+        statusPill.style.boxShadow = 'none';
       }
     }
 
-    if (pred.models) {
-      const setPill = (id, label, val) => {
-        const el = document.getElementById(id);
-        if (el) {
-          el.textContent = `${label}:${val}`;
-          if (val === 'BIG') {
-            el.style.color = '#E4FF4A';
-            el.style.fontWeight = 'bold';
-          } else if (val === 'SMALL') {
-            el.style.color = '#00D9FF';
-            el.style.fontWeight = 'bold';
+    const pred = computePrediction();
+    const hLoss = pred.histLossStreak || 0;
+
+    // Cycle / Wait Timer Display in HUD
+    const cdTimer = hud.querySelector('#j-cooldown-timer');
+    if (cdTimer) {
+      if (nextAllowedPeriod && currentPeriod) {
+        try {
+          const curP = BigInt(currentPeriod);
+          const targetP = BigInt(nextAllowedPeriod);
+          if (curP < targetP) {
+            const armedP = (cooldownArmedPeriod && /^\d+$/.test(String(cooldownArmedPeriod))) ? BigInt(String(cooldownArmedPeriod)) : null;
+            const left = armedP !== null && curP <= armedP
+              ? Math.max(1, Number(targetP - curP - 1n))
+              : Number(targetP - curP);
+            cdTimer.textContent = `WAIT ${left} RND · RNG`;
+            cdTimer.style.color = '#c084fc';
           } else {
-            el.style.color = '#94a3b8';
-            el.style.fontWeight = 'normal';
+            cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK`;
+            cdTimer.style.color = '#00f5a0';
           }
+        } catch (e) {
+          cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK`;
+          cdTimer.style.color = '#00f5a0';
         }
-      };
-
-      setPill('m-l1', 'L1', pred.models.l1);
-      setPill('m-l2', 'L2', pred.models.l2);
-      setPill('m-l3', 'L3', pred.models.l3);
-      setPill('m-l4', 'L4', pred.models.l4);
-      setPill('m-l5', 'L5', pred.models.l5);
-      setPill('m-l6', 'L6', pred.models.l6);
-
-      setPill('m-titan', 'TITAN', pred.models.titan);
-      setPill('m-radhe', 'RADHE', pred.models.radhe);
-      setPill('m-suresh', 'SURESH', pred.models.suresh);
-
-      setPill('m-markov', 'MARKOV', pred.models.markov);
-      setPill('m-pain', 'PAIN', pred.models.painPro);
-      setPill('m-nexa', 'NEXA', pred.models.nexaVote);
+      } else {
+        cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK`;
+        cdTimer.style.color = '#00f5a0';
+      }
     }
 
-    const curBetEl = document.getElementById('j-current-bet-display');
-    if (curBetEl) curBetEl.textContent = `₹${currentBet}`;
+    // Mode
+    const modeText = hud.querySelector('#j-mode-text');
+    if (modeText) modeText.textContent = GAME_MODE === '30S' ? '🔥 WINGO 30S' : '⚡ WINGO 1M';
 
-    updateModeButtonUI();
+    // Prediction & Opposite Numbers
+    const predCall = hud.querySelector('#j-pred-call');
+    const oppNumsEl = hud.querySelector('#j-opp-nums');
+    const patLbl = hud.querySelector('#j-pattern-lbl');
+    const confVal = hud.querySelector('#j-conf-val');
 
-    const streakEl = document.getElementById('j-streak-lbl');
-    if (streakEl) {
-      streakEl.textContent = `${LOSS_STREAK} (L${martingaleStep + 1} • UNLIMITED)`;
-      streakEl.style.color = martingaleStep >= 3 ? '#ff3366' : (martingaleStep >= 1 ? '#ffcc00' : '#00f5a0');
+    if (pred && !pred.noData) {
+      if (predCall) {
+        predCall.textContent = pred.prediction;
+        predCall.style.color = (pred.prediction === 'BIG') ? '#ffaa00' : '#00d9ff';
+      }
+      if (oppNumsEl) {
+        oppNumsEl.textContent = `[${pred.oppNums.join(', ')}]`;
+      }
+      if (patLbl) patLbl.textContent = pred.patternLabel || 'ANSH VIP';
+      if (confVal) confVal.textContent = (pred.confidence || 88) + '%';
     }
 
-    const scoreEl = document.getElementById('j-score-lbl');
-    if (scoreEl) scoreEl.innerHTML = `<b style="color:#00f5a0;">${wins}W</b> / <b style="color:#ff3366;">${losses}L</b>`;
+    // Martingale Label & Next Bet Summary
+    const martLabel = hud.querySelector('#j-mart-label');
+    const curStake = getStakeForStep(martingaleStep);
+    if (martLabel) {
+      martLabel.textContent = `STEP ${martingaleStep + 1} (₹${curStake})`;
+    }
 
-    const feedEl = document.getElementById('j-feed-box');
-    if (feedEl && RECORDED_BETS.length > 0) {
-      feedEl.innerHTML = RECORDED_BETS.slice(0, 5).map(b => {
-        const status = b.isPending
-          ? '<span style="color:#ffcc00;">PENDING ⏳</span>'
-          : (b.won ? '<span style="color:#00f5a0;">WIN ✓</span>' : '<span style="color:#ff3366;">LOSS ✕</span>');
-        const pTail = String(b.period).slice(-4);
-        return `<div style="display:flex;justify-content:space-between;padding:2px 0;border-bottom:1px solid rgba(255,255,255,0.04);">
-          <span>#${pTail} <b style="color:${b.prediction === 'BIG' ? '#E4FF4A' : '#00D9FF'};">${b.prediction}</b> ₹${b.stake}</span>
-          ${status}
-        </div>`;
-      }).join('');
+    const nextSummary = hud.querySelector('#j-next-bet-summary');
+    if (nextSummary) {
+      nextSummary.textContent = `Next: ₹${curStake} (${getProgressionPreview()})`;
+    }
+
+    // Stats
+    const wEl = hud.querySelector('#j-wins-val');
+    const lEl = hud.querySelector('#j-loss-val');
+    const rEl = hud.querySelector('#j-rate-val');
+    if (wEl) wEl.textContent = wins;
+    if (lEl) lEl.textContent = losses;
+    if (rEl) {
+      const total = wins + losses;
+      rEl.textContent = total > 0 ? (Math.round((wins / total) * 100) + '%') : '0%';
+    }
+
+    // History List (TrustedHTML-safe DOM rendering)
+    const listEl = hud.querySelector('#j-bets-list');
+    if (listEl) {
+      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+      if (!RECORDED_BETS || RECORDED_BETS.length === 0) {
+        listEl.appendChild(makeDomEl('div', 'color:#64748b;text-align:center;padding:10px 0;font-size:9.5px;font-style:italic;', { text: 'No recorded bets yet' }));
+      } else {
+        RECORDED_BETS.forEach(b => {
+          const wonColor = (b.won && b.won.includes('WIN')) ? '#00f5a0' : ((b.won && b.won.includes('LOSS')) ? '#ef4444' : '#ffaa00');
+          const pShort = String(b.period || '').slice(-4);
+          listEl.appendChild(makeDomEl('div',
+            'display:flex;justify-content:space-between;padding:3px 4px;border-bottom:1px solid rgba(255,255,255,0.03);color:#cbd5e1;',
+            null,
+            [
+              makeDomEl('span', '', null, [`#${pShort} `, makeDomEl('b', '', { text: String(b.prediction || '--') }), ` (₹${b.stake || 5})`]),
+              makeDomEl('span', `color:${wonColor};font-weight:bold;`, { text: b.won || 'PENDING...' })
+            ]
+          ));
+        });
+      }
     }
   }
 
   // ── 13. AUTOBET CYCLE (ADAPTIVE 1M & 30S) ─────────────────
   async function botCycle() {
     try {
-      // 1. INSTANT GAME MODE AUTO-SYNC (Checks URL, DOM period, and active tabs)
       syncGameMode();
 
       const secondsLeft = getTimerSeconds();
@@ -1657,15 +2062,16 @@
         tEl.style.color = (secondsLeft <= 5) ? '#ff3366' : '#00f5a0';
       }
 
-      checkAllPendingBets();
-
       // Faster poll near boundary
       const isBoundary = (GAME_MODE === '30S')
         ? (secondsLeft <= 3 || secondsLeft >= 28)
         : (secondsLeft <= 4 || secondsLeft >= 58);
+      if (isBoundary) fetchDrawHistory();
 
-      if (isBoundary) {
-        fetchDrawHistory();
+      // Watchdog: If betting is stuck for > 15s, unfreeze
+      if (isBettingInProgress && (Date.now() - lastBetTime > 15000)) {
+        console.warn('[👑 JASH VIP] ⚠️ Watchdog: resetting stuck betting lock.');
+        isBettingInProgress = false;
       }
 
       let activePeriod = null;
@@ -1673,115 +2079,144 @@
       const allText = Array.from(document.querySelectorAll('div, span, p, b')).filter(e => !e.closest('#jash-hud'));
       for (const el of allText) {
         const txt = (el.textContent || '').trim();
-        const m = txt.match(/\b(2026\d{10,14})\b/);
+        const m = txt.match(/\b(202[6-9]\d{10,14}|02[6-9]\d{10,14})\b/);
         if (m && txt.length < 35) {
           try {
-            const pVal = BigInt(m[1]);
+            let pStr = m[1];
+            if (pStr.startsWith('02')) pStr = '2' + pStr;
+            const pVal = BigInt(pStr);
             if (pVal > maxFound) {
               maxFound = pVal;
-              activePeriod = m[1];
+              activePeriod = pStr;
             }
-          } catch (e) {}
-        }
-      }
-
-      // Period Contradiction Guard: If DOM shows 30S issue (10005) or 1M issue (10001), auto-lock immediately
-      if (activePeriod) {
-        if (activePeriod.includes('10005') && GAME_MODE !== '30S') {
-          syncGameMode('30S');
-          return;
-        } else if (activePeriod.includes('10001') && GAME_MODE !== '1M') {
-          syncGameMode('1M');
-          return;
+          } catch (e) { }
         }
       }
 
       if (CURRENT_API_DRAWS.length > 0) {
         try {
           const apiTopIssue = CURRENT_API_DRAWS[0].issueNumber;
-          const apiIs30S = apiTopIssue.includes('10005');
-          const apiIs1M = apiTopIssue.includes('10001');
-
-          // If API draws mismatch mode, invalidate and refetch
-          if ((GAME_MODE === '30S' && !apiIs30S) || (GAME_MODE === '1M' && !apiIs1M)) {
-            CURRENT_API_DRAWS = [];
-            fetchDrawHistory();
+          const domSeries = getPeriodSeriesTag(activePeriod);
+          const apiSeries = getPeriodSeriesTag(apiTopIssue);
+          if (domSeries && apiSeries && domSeries !== apiSeries) {
+            console.warn(`[👑 JASH VIP] 🔄 Mode desync (${domSeries} DOM vs ${apiSeries} API) -> syncing to ${domSeries}`);
+            syncGameMode(domSeries);
             return;
           }
-
-          const apiNext = BigInt(apiTopIssue) + 1n;
-          if (!activePeriod || apiNext > maxFound) {
-            activePeriod = apiNext.toString();
+          const apiNextBig = BigInt(apiTopIssue) + 1n;
+          const apiNext = apiNextBig.toString();
+          // Trust API period over any far-off DOM number (> apiNext + 2) to prevent false cooldown resets
+          if (!activePeriod || maxFound <= apiNextBig || maxFound > apiNextBig + 2n) {
+            activePeriod = apiNext;
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       currentPeriod = activePeriod;
+      checkAllPendingBets();
       const pred = computePrediction();
       updateHud();
 
-      // Prune sets to prevent memory growth
+      // Prune sets
       if (PLACED_PERIODS.size > 50) PLACED_PERIODS = new Set(Array.from(PLACED_PERIODS).slice(-20));
       if (LOCKED_TIME_BUCKETS.size > 50) LOCKED_TIME_BUCKETS = new Set(Array.from(LOCKED_TIME_BUCKETS).slice(-20));
       if (RESOLVED_PERIODS.size > 50) RESOLVED_PERIODS = new Set(Array.from(RESOLVED_PERIODS).slice(-20));
+      if (FAILED_RETRY_MAP.size > 30) {
+        Array.from(FAILED_RETRY_MAP.keys()).slice(0, FAILED_RETRY_MAP.size - 15).forEach(k => FAILED_RETRY_MAP.delete(k));
+      }
 
+      // Guard conditions
+      if (running && checkTakeProfitStop()) return;
       if (!running || isBettingInProgress) return;
-      if (LOCKED_TIME_BUCKETS.has(currentBucket)) return;
-      if (activePeriod && PLACED_PERIODS.has(activePeriod)) return;
       if (pred.noData) return;
 
-      // 🛑 DESYNC BET BLOCK GUARD: Never bet if activePeriod and API history mismatch
-      if (activePeriod && CURRENT_API_DRAWS.length > 0) {
-        const pIs30S = activePeriod.includes('10005');
-        const pIs1M = activePeriod.includes('10001');
-        const apiIs30S = CURRENT_API_DRAWS[0].issueNumber.includes('10005');
-        const apiIs1M = CURRENT_API_DRAWS[0].issueNumber.includes('10001');
-
-        if ((pIs30S && !apiIs30S) || (pIs1M && !apiIs1M)) {
-          console.warn(`[👑 JASH VIP] 🛑 BET BLOCKED: Desync detected! Page period is ${activePeriod} but API history is ${CURRENT_API_DRAWS[0].issueNumber}. Switching mode...`);
-          syncGameMode(pIs30S ? '30S' : '1M');
-          return;
+      // 🔄 NORMAL 1-15 RNG WAIT AFTER LOSS (STRICT WAIT — NO 3-LVL LOSS OVERRIDE)
+      const cycleRefStr = activePeriod || String(currentBucket);
+      if (nextAllowedPeriod && cycleRefStr) {
+        try {
+          const curP = BigInt(cycleRefStr);
+          const targetP = BigInt(nextAllowedPeriod);
+          const curSeries = getPeriodSeriesTag(cycleRefStr);
+          const targetSeries = getPeriodSeriesTag(nextAllowedPeriod);
+          const isStaleTarget = (curSeries && targetSeries && curSeries !== targetSeries) || (targetP - curP > 30n);
+          if (curP < targetP && !isStaleTarget) {
+            const armedBig = (cooldownArmedPeriod && /^\d+$/.test(String(cooldownArmedPeriod))) ? BigInt(String(cooldownArmedPeriod)) : null;
+            const targetShort = String(targetP).slice(-4);
+            if (armedBig !== null && curP <= armedBig) {
+              const nextSkip = Math.max(1, Number(targetP - curP - 1n));
+              bettingStatusText = `💔 LOSS WAIT · NEXT ${nextSkip} RND${nextSkip > 1 ? 'S' : ''} (PLAY #${targetShort})`;
+            } else {
+              const roundsLeft = Number(targetP - curP);
+              bettingStatusText = `⏳ RNG WAIT ${roundsLeft} ROUND${roundsLeft > 1 ? 'S' : ''} (PLAY #${targetShort})`;
+            }
+            updateHud();
+            return; // STRICT 1-15 RNG SKIP UNTIL targetP REACHED
+          } else {
+            nextAllowedPeriod = null;
+            cooldownArmedPeriod = null;
+            cooldownSkipCount = 0;
+            safeRemove('JASH_NEXT_ALLOWED_P');
+            safeRemove('JASH_SKIP_ROUNDS');
+            safeRemove('JASH_COOLDOWN_FROM');
+          }
+        } catch (e) {
+          nextAllowedPeriod = null;
         }
       }
 
-      const canBet = (GAME_MODE === '30S')
-        ? (secondsLeft <= 27 && secondsLeft >= 6)
-        : (secondsLeft <= 55 && secondsLeft >= 6);
+      const roundKey = activePeriod ? ('P_' + activePeriod) : ('B_' + currentBucket);
+      if (PLACED_PERIODS.has(roundKey)) return;
+      if (!activePeriod && LOCKED_TIME_BUCKETS.has(currentBucket)) return;
+      if (activePeriod && (lastBetPeriod === activePeriod || RECORDED_BETS.some(b => String(b.period).trim() === String(activePeriod).trim()))) {
+        PLACED_PERIODS.add(roundKey);
+        return;
+      }
 
-      if (canBet && !LOCKED_TIME_BUCKETS.has(currentBucket)) {
-        LOCKED_TIME_BUCKETS.add(currentBucket);
-        if (activePeriod) PLACED_PERIODS.add(activePeriod);
-        isBettingInProgress = true;
-
-        lastPredicted = pred.prediction;
-        lastBetPeriod = activePeriod;
-        pendingBet = { period: activePeriod, pred: pred.prediction, stake: currentBet, placedAt: Date.now() };
-
-        const success = await executeBet(pred.prediction, currentBet);
-
-        if (success && activePeriod) {
-          RECORDED_BETS.unshift({
-            period: activePeriod,
-            prediction: pred.prediction,
-            pattern: pred.patternLabel,
-            stake: currentBet,
-            won: null,
-            isPending: true,
-            time: new Date().toLocaleTimeString()
-          });
-          if (RECORDED_BETS.length > 30) RECORDED_BETS = RECORDED_BETS.slice(0, 30);
-          console.log(`%c[👑 JASH VIP] ✅ Bet #${activePeriod} PLACED (${pred.prediction} ₹${currentBet}) [${GAME_MODE}]`, 'background:#00f5a0;color:#000;font-weight:900;');
-        } else {
-          console.warn(`%c[👑 JASH VIP] ❌ Bet #${activePeriod} NOT placed (executeBet failed)`, 'background:#ef4444;color:#fff;font-weight:900;');
-          pendingBet = null;
+      const retryInfo = FAILED_RETRY_MAP.get(roundKey);
+      if (retryInfo) {
+        if (retryInfo.confirmAttempted || retryInfo.count >= 2) {
+          PLACED_PERIODS.add(roundKey);
+          return;
         }
+        if (Date.now() - retryInfo.lastFailAt < 1400) return;
+      }
 
-        persistAll();
+      // 🛑 MARTINGALE SAFETY SYNC: If prior placed bet hasn't settled yet, poll aggressively & hold until secondsLeft <= 12
+      if (activePeriod && /^\d+$/.test(activePeriod)) {
+        const curSeries = getPeriodSeriesTag(activePeriod);
+        const hasOlderPending = RECORDED_BETS.some(b => {
+          try {
+            const bSeries = getPeriodSeriesTag(b.period);
+            if (curSeries && bSeries && curSeries !== bSeries) return false;
+            return b.isPending && b.period && /^\d+$/.test(String(b.period)) && BigInt(b.period) < BigInt(activePeriod);
+          } catch (e) { return false; }
+        });
+        if (hasOlderPending) {
+          fetchDrawHistory(true);
+          if (secondsLeft > 12) {
+            bettingStatusText = `⏳ SYNCING PREV BET RESULT FOR MARTINGALE...`;
+            updateHud();
+            return;
+          }
+        }
+      }
+
+      // 7 Seconds after round start:
+      // In 30S mode: Round starts at 30s -> 23s down to 6s (allows late API draws)
+      // In 1M mode: Round starts at 60s -> 53s down to 8s
+      const minBetSec = (GAME_MODE === '30S') ? 6 : 8;
+      const maxBetSec = (GAME_MODE === '30S') ? 23 : 53;
+      const canBet = secondsLeft <= maxBetSec && secondsLeft >= minBetSec;
+
+      if (canBet) {
+        await executeBetSequence(pred, activePeriod, currentBucket);
+      } else if (running && !isBettingInProgress && !PLACED_PERIODS.has(roundKey)) {
+        if (secondsLeft > maxBetSec) {
+          bettingStatusText = `⏳ WAITING 7S AFTER START (${secondsLeft - maxBetSec}s)...`;
+        } else {
+          bettingStatusText = `⏳ ROUND CLOSING (${secondsLeft}s) · WAIT NEXT`;
+        }
         updateHud();
-
-        setTimeout(() => {
-          isBettingInProgress = false;
-        }, (GAME_MODE === '30S') ? 2200 : 3500);
       }
     } catch (e) {
       isBettingInProgress = false;
@@ -1803,16 +2238,58 @@
       } else if (/(1m|1min|1\s*min|1\s*minute|60s|1分|wingo\s*1)/i.test(txt)) {
         syncGameMode('1M');
       }
-    } catch(err) {}
+    } catch (err) { }
   }, true);
 
+  let botTimersStarted = false;
   function ensureHud() {
-    if (!document.getElementById('jash-hud')) createHud();
+    try {
+      if (isTinySubframeNow()) return;
+      const hostTarget = document.body || document.documentElement;
+      if (!hostTarget) return;
+      const existing = document.getElementById('jash-hud');
+      if (!existing) {
+        createHud();
+      } else if (document.body && existing.parentElement !== document.body) {
+        document.body.appendChild(existing);
+      }
+    } catch (e) {
+      console.error('[👑 JASH VIP] ensureHud error:', e);
+    }
   }
 
-  syncGameMode();
-  createHud();
-  setInterval(ensureHud, 1000);
-  setInterval(botCycle, 400);
+  function initBot() {
+    try { syncGameMode(); } catch (e) { }
+    ensureHud();
+    try { fetchDrawHistory(); } catch (e) { }
+
+    if (!botTimersStarted) {
+      botTimersStarted = true;
+      window.addEventListener('resize', ensureHud);
+      setInterval(ensureHud, 500);
+      setInterval(botCycle, 400);
+      setInterval(fetchDrawHistory, 2000);
+      setTimeout(ensureHud, 150);
+      setTimeout(ensureHud, 600);
+      setTimeout(ensureHud, 1500);
+
+      try {
+        if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+          const obs = new MutationObserver(() => {
+            if (document.body && !document.getElementById('jash-hud')) ensureHud();
+          });
+          obs.observe(document.documentElement, { childList: true, subtree: true });
+        }
+      } catch (e) { }
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initBot);
+    window.addEventListener('load', initBot);
+    setTimeout(initBot, 350);
+  } else {
+    initBot();
+  }
 
 })();
