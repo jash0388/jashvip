@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         JASH VIP ULTIMATE 1 — WinGo BIG & SMALL Prediction HUD & AutoBet (1M & 30S)
 // @namespace    https://github.com/jash0388/jashvip
-// @version      63.0
-// @description  👑 JASH VIP V63.0 · ANSH X VIP Prediction, Continuous Play Until Loss + Normal 1-15 RNG Wait on Loss + /live Dashboard Sync, Take Profit & Guaranteed Martingale.
+// @version      64.0
+// @description  👑 JASH VIP V64.0 · ANSH X VIP Prediction, Min-2-Bets-Per-Cycle then Play Until Loss + 1-15 RNG Wait + /live Dashboard, Take Profit & Guaranteed Martingale.
 // @match        *://*.raxiwin.club/*
 // @match        *://*.raxiwin.*/*
 // @match        *://*.dmplay0.com/*
@@ -75,7 +75,7 @@
   }
 
   console.log(
-    "%c👑 JASH VIP ULTIMATE V63.0 · ANSH X VIP + PLAY UNTIL LOSS + NORMAL 1-15 RNG WAIT + /LIVE ACTIVE",
+    "%c👑 JASH VIP ULTIMATE V64.0 · ANSH X VIP + MIN-2-BETS + PLAY UNTIL LOSS + 1-15 RNG + /LIVE ACTIVE",
     "background:linear-gradient(135deg,#00f5a0,#00d9ff,#8b5cf6);color:#000;font-size:15px;font-weight:900;padding:8px 16px;border-radius:8px;box-shadow:0 0 25px rgba(0,245,160,0.6);"
   );
 
@@ -170,7 +170,9 @@
   let bettingStatusText = 'IDLE · READY TO START';
 
   // 🔄 PLAY UNTIL LOSS + NORMAL 1-15 RNG SKIP CYCLE AFTER LOSS (NO 3L OVERRIDE)
+  // MIN 2 BETS PER CYCLE: even if bet 1 loses, bet 2 is placed before RNG wait starts
   let activeWinStreak = parseInt(safeGet('JASH_ACTIVE_WIN_STREAK', '0'), 10) || 0;
+  let cycleBetCount   = parseInt(safeGet('JASH_CYCLE_BET_COUNT', '0'), 10) || 0; // bets placed since last cooldown ended
   let cooldownArmedPeriod = safeGet('JASH_COOLDOWN_FROM', null);
   let nextAllowedPeriod = null;
   let cooldownSkipCount = 0;
@@ -236,6 +238,7 @@
     safeSet('JASH_TP_SESS_WINS', tpSessionWins);
     safeSet('JASH_TP_SESS_PROFIT', tpSessionProfit.toFixed(2));
     safeSet('JASH_ACTIVE_WIN_STREAK', activeWinStreak);
+    safeSet('JASH_CYCLE_BET_COUNT', cycleBetCount);
     safeRemove('JASH_BURST_COUNT');
     if (nextAllowedPeriod) {
       safeSet('JASH_NEXT_ALLOWED_P', nextAllowedPeriod.toString());
@@ -754,6 +757,7 @@
       LOSS_STREAK = 0;
       martingaleStep = 0;
       activeWinStreak++;
+      cycleBetCount++;   // count this winning bet toward minimum-2 cycle
       console.log(`%c[👑 JASH VIP] 🎉 BET WON #${period} | Outcome: ${outcomeSize || 'WIN'} | Win Streak: ${activeWinStreak} · Continue Next Round at Step 0 (₹${getStakeForStep(0)})`, 'background:#00f5a0;color:#000;font-weight:900;padding:4px 8px;');
     } else {
       losses++;
@@ -761,11 +765,20 @@
       LOSS_STREAK++;
       martingaleStep++;
       activeWinStreak = 0;
+      cycleBetCount++;   // count this losing bet toward minimum-2 cycle
       const lossPeriodStr = String(bet.period || period || '').replace(/\D/g, '');
-      if (lossPeriodStr && !isTakeProfitReached()) {
+
+      // ── MIN-2-BETS RULE: only arm RNG wait AFTER at least 2 bets in this cycle ──
+      if (cycleBetCount < 2) {
+        // Allow one more bet before cooling down — do NOT arm nextAllowedPeriod yet
+        bettingStatusText = `💔 LOSS #${lossPeriodStr.slice(-4)} · BET 2/2 (MANDATORY)`;
+        console.log(`%c[👑 JASH VIP] 💔 LOSS ON #${lossPeriodStr} · Cycle bet ${cycleBetCount}/2 — Placing mandatory 2nd bet before RNG wait`,
+          'background:#f97316;color:#fff;font-weight:900;padding:5px 10px;border-radius:4px;');
+      } else if (lossPeriodStr && !isTakeProfitReached()) {
         const chosenSkip = Math.floor(Math.random() * 15) + 1; // Normal 1 to 15 skipped rounds
         cooldownSkipCount = chosenSkip;
         cooldownArmedPeriod = lossPeriodStr;
+        cycleBetCount = 0; // reset cycle counter when cooldown starts
         try {
           nextAllowedPeriod = BigInt(lossPeriodStr) + BigInt(chosenSkip) + 1n;
           bettingStatusText = `💔 LOSS #${lossPeriodStr.slice(-4)} · RNG WAIT ${chosenSkip} RND${chosenSkip > 1 ? 'S' : ''}`;
@@ -1529,11 +1542,13 @@
     cooldownArmedPeriod = null;
     cooldownSkipCount = 0;
     activeWinStreak = 0;
+    cycleBetCount = 0;
     safeRemove('JASH_NEXT_ALLOWED_P');
     safeRemove('JASH_SKIP_ROUNDS');
     safeRemove('JASH_COOLDOWN_FROM');
     safeRemove('JASH_BURST_COUNT');
     safeSet('JASH_ACTIVE_WIN_STREAK', '0');
+    safeSet('JASH_CYCLE_BET_COUNT', '0');
   }
 
   function syncGameMode(forcedMode = null) {
@@ -1850,6 +1865,7 @@
         tpSessionProfit = 0;
         tpTriggered = false;
         activeWinStreak = 0;
+        cycleBetCount = 0;
         RECORDED_BETS = [];
         PLACED_PERIODS.clear();
         RESOLVED_PERIODS.clear();
@@ -1998,15 +2014,15 @@
             cdTimer.textContent = `WAIT ${left} RND · RNG`;
             cdTimer.style.color = '#c084fc';
           } else {
-            cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK`;
+            cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK · BET ${cycleBetCount + 1}`;
             cdTimer.style.color = '#00f5a0';
           }
         } catch (e) {
-          cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK`;
+          cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK · BET ${cycleBetCount + 1}`;
           cdTimer.style.color = '#00f5a0';
         }
       } else {
-        cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK`;
+        cdTimer.textContent = `PLAY · ${activeWinStreak}W STREAK · BET ${cycleBetCount + 1}`;
         cdTimer.style.color = '#00f5a0';
       }
     }
@@ -2186,6 +2202,7 @@
             nextAllowedPeriod = null;
             cooldownArmedPeriod = null;
             cooldownSkipCount = 0;
+            cycleBetCount = 0; // fresh cycle starts — reset min-2-bets counter
             safeRemove('JASH_NEXT_ALLOWED_P');
             safeRemove('JASH_SKIP_ROUNDS');
             safeRemove('JASH_COOLDOWN_FROM');
